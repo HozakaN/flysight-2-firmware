@@ -1,16 +1,22 @@
 # tests/Makefile
 CC = gcc
 CFLAGS = -Wall -Wextra -std=c99 -g
-TARGET = test_time
-SOURCE = test_time.c
+TARGETS = test_time test_config
 
-$(TARGET): $(SOURCE)
-	$(CC) $(CFLAGS) -o $(TARGET) $(SOURCE)
+all: $(TARGETS)
 
-run: $(TARGET)
-	./$(TARGET)
+test_time: test_time.c
+	$(CC) $(CFLAGS) -o $@ test_time.c
+
+# config.c is built as it is, with stubs/ standing for the HAL and FatFs
+test_config: test_config.c test_files.c ../FlySight/config.c ../FlySight/config.h
+	$(CC) $(CFLAGS) -Istubs -o $@ test_config.c test_files.c
+
+run: $(TARGETS)
+	./test_time
+	./test_config
 
 clean:
-	rm -rf $(TARGET) $(TARGET).dSYM
+	rm -rf $(TARGETS) $(addsuffix .dSYM,$(TARGETS))
 
-.PHONY: run clean
+.PHONY: all run clean
