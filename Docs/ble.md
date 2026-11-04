@@ -79,6 +79,8 @@ The FlySight 2's operational mode affects BLE service availability, primarily du
     *   Real-time data (`SD_GNSS_Measurement`) notifications are available if subscribed.
     *   **File Transfer (File_Transfer service) is UNAVAILABLE.**
     *   Starter Pistol service (`SP_Control_Point`, `SP_Result`) is active.
+*   **APP Mode (Pulsing Orange LED):** Entered only by a command of a connected application (`DS_Control_Point`, see [APP Mode](#app-mode)). The application gives its settings in this mode; nothing runs yet. File transfer is available, as in Idle mode.
+*   **APP Mode, armed (as Active Mode):** Active mode run with the settings of the application. Real-time data is sent as in Active mode. **File Transfer is UNAVAILABLE.**
 
 ### Advertising Details
 
@@ -212,7 +214,7 @@ Provides live GNSS data when FlySight is in Active Mode or Start Mode. Requires 
         *   UUID: `00000000-8e22-4541-9d4c-21edae82ed19`
         *   Properties: **Read, Notify**
         *   Permissions: Encrypted Read/Write required.
-        *   Usage: Streams selected GNSS data fields. Updates at rate set in `config.txt` *only when FlySight is in Active Mode or Start Mode*. Central must enable notifications. Reading can trigger pairing. The specific fields included are controlled by a bitmask set via `SD_Control_Point`.
+        *   Usage: Streams selected GNSS data fields. Updates at the rate set in `config.txt` (or by the application, in APP mode) *only when FlySight is in Active Mode, Start Mode or armed APP Mode*. Central must enable notifications. Reading can trigger pairing. The specific fields included are controlled by a bitmask set via `SD_Control_Point`.
         *   Max Length: 44 bytes (`SizeSd_Gnss_Measurement`). Actual length depends on the fields enabled by the mask.
         *   **Data Format (Variable Length, Little Endian):**
             *   Byte 0: `current_mask` (uint8). A bitmask indicating which fields are *actually present* in this specific notification packet. This mask is a subset of or equal to the mask set by `SD_Control_Point`.
@@ -315,7 +317,7 @@ Provides information about the device's current operational state and allows for
         *   UUID: `00000005-8e22-4541-9d4c-21edae82ed19`
         *   Properties: **Read, Indicate**
         *   Permissions: Encrypted Read required.
-        *   Usage: Exposes the current operational mode of the FlySight 2. Central can read this or subscribe to indications to be informed of mode changes.
+        *   Usage: Exposes the current operational mode of the FlySight 2. Central can read this or subscribe to indications to be informed of mode changes. With indications on, a read is also answered by an indication of the same value, which is not a change of mode.
         *   Length: 1 byte (`SizeDs_Mode`).
         *   **Mode Values (corresponds to `FS_Mode_State_t` enum):**
             | Value | Mode Name        | Description                                     |
@@ -326,32 +328,101 @@ Provides information about the device's current operational state and allows for
             | `0x03`| USB              | USB Mass Storage mode. No file access.          |
             | `0x04`| PAIRING          | BLE pairing request mode.                       |
             | `0x05`| START            | Starter pistol mode. No file access.            |
+            | `0x06`| APP              | APP mode, disarmed: the application gives its settings. File access available. |
+            | `0x07`| APP_ARMED        | APP mode, armed: active mode with the settings of the application. No file access. |
 
     *   **`DS_Control_Point`**
         *   UUID: `00000007-8e22-4541-9d4c-21edae82ed19`
         *   Properties: **Write, Indicate**
         *   Permissions: Encrypted Read/Write required.
-        *   Usage: Device-state queries, reset/install requests, and mode requests. Central enables indications if it wants an accepted/rejected response. Terminal and mode requests do not require indications; they may be written blind.
+        *   Usage: Device information, reset/install requests, mode requests, and [APP Mode](#app-mode). Central enables indications if it wants an accepted/rejected response. Terminal and mode requests do not require indications; they may be written blind.
         *   Max Length: 20 bytes (`SizeDs_Control_Point`). Variable length.
         *   **Write Operations (Central to FlySight):**
-            *   `0x01` (`DS_CMD_GET_FW_VERSION`): Get firmware version string. Payload: none.
-            *   `0x02` (`DS_CMD_REBOOT_DEVICE`): Gracefully return to sleep, then reset. Payload: none.
-            *   `0x03` (`DS_CMD_GET_DEVICE_ID`): Get device ID. Payload: none.
-            *   `0x04` (`DS_CMD_INSTALL_UPLOADED_FIRMWARE`): Gracefully return to sleep, write `STANDALONE_LOADER_DWL_REQ` to the bootloader mailbox, then reset. Payload: none.
-            *   `0x10` (`DS_CMD_REQUEST_SLEEP`): Request sleep mode. Accepted from active, start, config, pairing, or sleep. Rejected from USB.
-            *   `0x11` (`DS_CMD_REQUEST_ACTIVE`): Request active mode. Accepted only from sleep.
-            *   `0x12` (`DS_CMD_REQUEST_START`): Request start mode. Accepted only from sleep.
-            *   `0x13` (`DS_CMD_REQUEST_CONFIG`): Request config mode. Accepted only from sleep.
-            *   `0x14` (`DS_CMD_REQUEST_PAIRING`): Request pairing mode. Accepted only from sleep.
+            *   Byte 0: Opcode
+
+                | Opcode | Command                | Payload                                   | Accepted in            | Response data |
+                | :----- | :--------------------- | :---------------------------------------- | :--------------------- | :------------ |
+                | `0x01` | `DS_CMD_GET_FW_VERSION`| (none)                                    | any mode               | firmware version, ASCII |
+                | `0x02` | `DS_CMD_REBOOT_DEVICE` | (none)                                    | any mode but USB       | (none); the FlySight returns to sleep, then resets |
+                | `0x03` | `DS_CMD_GET_DEVICE_ID` | (none)                                    | any mode               | device ID, 24 hexadecimal digits, ASCII |
+                | `0x04` | `DS_CMD_INSTALL_UPLOADED_FIRMWARE` | (none)                        | any mode but USB       | (none); the FlySight returns to sleep, writes `STANDALONE_LOADER_DWL_REQ` to the bootloader mailbox, then resets |
+                | `0x10` | `DS_CMD_REQUEST_SLEEP` | (none)                                    | any mode but USB       | (none) |
+                | `0x11` | `DS_CMD_REQUEST_ACTIVE`| (none)                                    | SLEEP                  | (none) |
+                | `0x12` | `DS_CMD_REQUEST_START` | (none)                                    | SLEEP                  | (none) |
+                | `0x13` | `DS_CMD_REQUEST_CONFIG`| (none)                                    | SLEEP                  | (none) |
+                | `0x14` | `DS_CMD_REQUEST_PAIRING`| (none)                                   | SLEEP                  | (none) |
+                | `0x20` | `DS_CMD_APP_MODE_ON`   | (none)                                    | SLEEP                  | (none) |
+                | `0x21` | `DS_CMD_APP_SET_PARAM` | one line of `config.txt`, ASCII, 1 to 19 bytes, no terminator | APP, APP_ARMED | (none) |
+                | `0x22` | `DS_CMD_APP_ARM`       | (none)                                    | APP                    | (none) |
+                | `0x23` | `DS_CMD_APP_DISARM`    | (none)                                    | APP_ARMED              | (none) |
+                | `0x24` | `DS_CMD_APP_MODE_OFF`  | (none)                                    | APP                    | (none) |
+                | `0x25` | `DS_CMD_APP_GET_PARAM` | name of a setting, ASCII, 1 to 19 bytes, no terminator | APP, APP_ARMED | its lines, in one or more responses |
+                | `0x26` | `DS_CMD_APP_GET_PARAMS`| (none)                                    | APP, APP_ARMED         | the lines of every setting, in several responses |
+
             *   USB mode is not requestable over BLE. USB entry/exit remains controlled by VBUS and the USB host.
+            *   `DS_CMD_REQUEST_SLEEP` from APP or APP_ARMED ends APP mode, as `DS_CMD_APP_MODE_OFF` does; a reset or an install from APP mode ends it first too.
         *   **Indication Responses (FlySight to Central, if indications enabled):**
             *   Format: `[0xF0 (CP_RESPONSE_ID)] [Request Opcode] [Status] [Optional Data]`
             *   Query commands return optional data on success.
-            *   Reset/install/mode requests return `CP_STATUS_SUCCESS` when the request is accepted. The action is started after response progress or a short fallback timeout.
-            *   `CP_STATUS_BUSY`: another Device State terminal/mode request is pending.
-            *   `CP_STATUS_OPERATION_NOT_PERMITTED`: the request is not allowed from the current mode or by policy, including all such requests while USB mode is active.
-            *   `CP_STATUS_INVALID_PARAMETER`: payload length is invalid.
-            *   `CP_STATUS_CMD_NOT_SUPPORTED`: opcode is unknown.
+            *   `0x01` (`CP_STATUS_SUCCESS`): done, or for reset/install/mode requests and the APP mode commands that change the mode, accepted. A reset or install is started after response progress or a short fallback timeout.
+            *   `0x02` (`CP_STATUS_CMD_NOT_SUPPORTED`): unknown opcode.
+            *   `0x03` (`CP_STATUS_INVALID_PARAMETER`): a payload where none is expected, or a setting that is refused (see [APP Mode](#app-mode)).
+            *   `0x05` (`CP_STATUS_OPERATION_NOT_PERMITTED`): the request is not allowed from the current mode or by policy, including all reset/install/mode requests while USB mode is active.
+            *   `0x06` (`CP_STATUS_BUSY`): another reset/install/mode request or APP mode command is still being carried out, the responses of a reading of settings are still going out, or a file transfer is using the microSD card. Try again.
+
+#### APP Mode
+
+APP mode lets a connected application run the FlySight with its own configuration, without `config.txt`. In APP mode no configuration file is read: the configuration starts from the initial one of the firmware (the values the firmware has before it reads any file), and only the settings the application gives change it. Nothing is written to the microSD card: when APP mode ends, the FlySight is back to its files, and a link lost at any moment leaves no file to put back.
+
+**Lifecycle:**
+
+```
+SLEEP --APP_MODE_ON--> APP --APP_ARM--> APP_ARMED
+                        ^                   |
+                        +----APP_DISARM-----+
+APP --APP_MODE_OFF--> SLEEP
+
+APP_SET_PARAM, APP_GET_PARAM, APP_GET_PARAMS: in APP and APP_ARMED
+```
+
+1.  `DS_CMD_APP_MODE_ON` (from SLEEP). The FlySight enters APP mode with the initial configuration of the firmware: `DS_Mode` becomes `0x06` and the LED pulses orange.
+2.  `DS_CMD_APP_SET_PARAM`, once per setting. The settings are applied at the next `APP_ARM`.
+3.  `DS_CMD_APP_ARM`. The FlySight applies the settings given until then and starts Active mode with them (new session, logging, audio, real-time data): `DS_Mode` becomes `0x07`.
+4.  Armed, settings can still be given: they wait for the next `APP_ARM` and do not change the running session.
+5.  `DS_CMD_APP_DISARM`. Active mode stops, the session is closed, and `DS_Mode` is `0x06` again. The next `APP_ARM` starts a new session with every setting given so far.
+6.  `DS_CMD_APP_MODE_OFF` (disarmed only). APP mode ends, the configuration of the files is back, and `DS_Mode` becomes `0x00`.
+
+**The response and `DS_Mode`.** `CP_STATUS_SUCCESS` to `APP_MODE_ON`, `APP_ARM`, `APP_DISARM` or `APP_MODE_OFF` means the command is accepted; the FlySight then changes mode and indicates the new `DS_Mode`. An application should wait for that indication before its next command (a command sent before it is answered `CP_STATUS_BUSY`, and settings are refused). If the change could not be made (the USB cable was plugged in meanwhile, for example), `DS_Mode` is indicated again with the mode the FlySight stayed in. `APP_ARM` is answered `CP_STATUS_BUSY` while a file transfer uses the microSD card, since the session needs it.
+
+**Settings.** The payload of `DS_CMD_APP_SET_PARAM` is one line of `config.txt`, with its names, its units and its ranges: `Rate: 100` or `Rate 100` (the second form leaves room for longer values: `Alarm_File 12345678` fits in 19 bytes). A comment after `;` is ignored. A setting is refused with `CP_STATUS_INVALID_PARAMETER`, and nothing changes, when its name is unknown (names are case sensitive), its value is out of the range `config.txt` accepts, or a number is not written as one (`Rate: 100x`).
+
+*   Lists (`Alarm_Elev`, `Win_Top`, `Sp_Mode`, `AL_Line`) are empty in the initial configuration. The first item the application gives of a list, since `APP_MODE_ON` or since the last `APP_ARM`, replaces that list; the next items are added to it. To change a list, give it whole again. An attribute (`Alarm_Type`, `Alarm_File`, `Win_Bottom`, `Sp_Units`, `Sp_Dec`, `AL_Units`, `AL_Dec`) applies to the last item the application gave, and is refused before the application has given an item of that list.
+*   `Device_ID` does not fit in 19 bytes: navigation stays off in APP mode.
+*   Settings stay until APP mode ends: an application that wants to start from the initial configuration again sends `APP_MODE_OFF` and `APP_MODE_ON`.
+
+**Reading the settings.** `DS_CMD_APP_GET_PARAM` reads one setting, named in its payload (`Rate`), and `DS_CMD_APP_GET_PARAMS` all of them, as the application builds them: the settings given since `APP_MODE_ON`, on top of the initial configuration, whether they are applied yet or not. They come as lines of text, one per setting, `Name value\n` in the units of `config.txt` (`Rate 200\n`), in the order of `config.txt`, a list item after item (`Alarm_Elev`, `Alarm_Type`, `Alarm_File`, then the next alarm). A text that is empty (`Init_File`, `AL_ID`) and an empty list have no line. Given back with `DS_CMD_APP_SET_PARAM` after `APP_MODE_ON`, the lines make the same configuration.
+
+*   The text is cut into as many responses as it takes, all with the opcode of the request and `CP_STATUS_SUCCESS`: every response but the last carries 17 bytes of text, and the last carries fewer, none if need be. An application puts the text of the responses together until one carries fewer than 17 bytes.
+*   `DS_CMD_APP_GET_PARAMS` gives about 50 lines (about 700 bytes, some 40 responses). Until its last response, a setting or another reading is answered `CP_STATUS_BUSY`.
+*   A name that is not a setting is answered `CP_STATUS_INVALID_PARAMETER`. `Window` is not one: it is read as `Win_Above` and `Win_Below`.
+
+**A lost link.** Disarmed, APP mode ends with the link, as if `APP_MODE_OFF` had been sent. Armed, the FlySight goes on with the settings of the application (a jump is never cut short by a lost link) until a reconnected application sends `APP_DISARM`, or the button is held as in Active mode. The [connection timeout](#pairing-bonding-and-security) applies in APP mode too: an application that stays connected writes the ping (`0xfe`) to `FT_Packet_In` at least every 30 seconds, otherwise the FlySight closes the link.
+
+**The button.** Disarmed, a press ends APP mode. Armed, holding it ends APP mode, as it ends Active mode.
+
+**The log.** When APP mode is armed and logging is enabled, the event file of the session lists the configuration it runs with, one `APP setting: Rate 100` line per setting, as `DS_CMD_APP_GET_PARAMS` gives them.
+
+**Example** (the responses are `[0xF0] [opcode] [0x01]`, with their data when there is some):
+
+| Write to `DS_Control_Point` | Then |
+| :-------------------------- | :--- |
+| `20`                        | `DS_Mode` = `06` |
+| `21 52 61 74 65 20 31 30 30` (`Rate 100`) | |
+| `21 45 6E 61 62 6C 65 5F 41 75 64 69 6F 20 30` (`Enable_Audio 0`) | |
+| `25 52 61 74 65` (`Rate`)   | response data `52 61 74 65 20 31 30 30 0A` (`Rate 100\n`) |
+| `22`                        | `DS_Mode` = `07` |
+| `23`                        | `DS_Mode` = `06` |
+| `24`                        | `DS_Mode` = `00` |
 
 ### 5. Standard BLE Services
 
@@ -369,7 +440,8 @@ FlySight 2 also implements standard BLE services:
 ## Implementation Notes & Best Practices
 
 *   **Error Handling:** Expect NAKs (`0xf0`) for commands sent when the FlySight is in an incompatible state (e.g., file transfer during Active mode or USB connection). Handle timeouts appropriately, especially for the GBN ARQ.
-*   **State Awareness:** Be mindful of the FlySight's operational mode (Idle, Active, USB), which can be obtained via the `DS_Mode` characteristic. File transfer is generally only reliable in Idle mode. Real-time data (`SD_GNSS_Measurement`) is only sent in Active or Start mode.
+*   **State Awareness:** Be mindful of the FlySight's operational mode (Idle, Active, USB, APP), which can be obtained via the `DS_Mode` characteristic. File transfer is generally only reliable in Idle mode and in disarmed APP mode. Real-time data (`SD_GNSS_Measurement`) is only sent in Active, Start or armed APP mode.
+*   **Changing settings:** To run the FlySight with a configuration of the application (a higher rate, for example), use [APP Mode](#app-mode) rather than rewriting `config.txt`: the user's `config.txt` is neither read nor changed, and nothing has to be put back afterwards, even when the link is lost.
 *   **MTU Negotiation:** Request a larger MTU (e.g., 247 bytes) after connection for efficient file transfer. Handle potential failures where the MTU remains small (e.g., 23 bytes with BLE 4.0/4.1 devices), potentially by fragmenting File Transfer data packets if necessary (though the current File Transfer implementation seems to assume MTU is large enough for its framing).
 *   **Pairing Flow:** Implement the connect-then-read-secure-characteristic flow to reliably trigger pairing, especially if developing a cross-platform application.
 *   **Connection Management:** Use the ping command (`0xfe` on `FT_Packet_In`) to keep connections alive during inactivity. Handle disconnects gracefully. Be aware of the Android system pairing behavior possibly leaving connections open.

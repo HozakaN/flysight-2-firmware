@@ -240,3 +240,8 @@ void FS_ResourceManager_ReleaseResource(FS_Resource_t resource)
 		Error_Handler();
 	}
 }
+
+bool FS_ResourceManager_IsInUse(FS_Resource_t resource)
+{
+	return (resource < FS_RESOURCE_COUNT) && (resource_counts[resource] > 0);
+}

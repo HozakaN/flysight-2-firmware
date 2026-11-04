@@ -24,6 +24,8 @@
 #ifndef MODE_H_
 #define MODE_H_
 
+#include <stdbool.h>
+
 typedef enum
 {
 	FS_MODE_EVENT_BUTTON_PRESSED,
@@ -33,7 +35,12 @@ typedef enum
 	FS_MODE_EVENT_VBUS_LOW,
 	FS_MODE_EVENT_FORCE_UPDATE,
 	FS_MODE_EVENT_REQUEST_STATE,
-	FS_MODE_EVENT_TERMINAL_ACTION
+	FS_MODE_EVENT_TERMINAL_ACTION,
+	// The events of APP mode stay last (FS_Mode_Update)
+	FS_MODE_EVENT_APP_ENTER,
+	FS_MODE_EVENT_APP_ARM,
+	FS_MODE_EVENT_APP_DISARM,
+	FS_MODE_EVENT_APP_EXIT
 } FS_Mode_Event_t;
 
 typedef enum
@@ -44,6 +51,8 @@ typedef enum
 	FS_MODE_STATE_USB,
 	FS_MODE_STATE_PAIRING,
 	FS_MODE_STATE_START,
+	FS_MODE_STATE_APP,
+	FS_MODE_STATE_APP_ARMED,
 
 	// Number of modes
 	FS_MODE_STATE_COUNT
@@ -71,5 +80,14 @@ void FS_Mode_PushQueue(FS_Mode_Event_t event);
 FS_Mode_State_t FS_Mode_State(void);
 FS_Mode_RequestResult_t FS_Mode_RequestState(FS_Mode_State_t target_state);
 FS_Mode_RequestResult_t FS_Mode_RequestTerminalAction(FS_TerminalAction_t action);
+
+/* A request of an application to change APP mode (FS_MODE_EVENT_APP_*). Accepted when the
+ * FlySight is in the mode the request starts from; the mode task then makes the change, and
+ * DS_Mode tells the application. BUSY while a request already accepted waits for the mode task. */
+FS_Mode_RequestResult_t FS_Mode_RequestApp(FS_Mode_Event_t event);
+/* Whether an application may give or read settings now: in APP mode, armed or not, with no request waiting */
+bool FS_Mode_AppSettingsOpen(void);
+/* The application's link has ended: a disarmed APP mode ends with it, an armed one goes on */
+void FS_Mode_AppDisconnected(void);
 
 #endif /* MODE_H_ */

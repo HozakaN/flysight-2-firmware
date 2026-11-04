@@ -24,6 +24,8 @@
 #ifndef RESOURCE_MANAGER_H_
 #define RESOURCE_MANAGER_H_
 
+#include <stdbool.h>
+
 typedef enum
 {
 	FS_RESOURCE_VCC,
@@ -43,5 +45,7 @@ typedef enum
 void FS_ResourceManager_Init(void);
 FS_ResourceManager_Result_t FS_ResourceManager_RequestResource(FS_Resource_t resource);
 void FS_ResourceManager_ReleaseResource(FS_Resource_t resource);
+/* Whether something holds [resource]: a transfer of files over BLE holds FS_RESOURCE_FATFS */
+bool FS_ResourceManager_IsInUse(FS_Resource_t resource);
 
 #endif /* RESOURCE_MANAGER_H_ */

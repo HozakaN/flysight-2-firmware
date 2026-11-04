@@ -44,7 +44,7 @@
 extern UART_HandleTypeDef huart1;
 extern ADC_HandleTypeDef hadc1;
 
-void FS_ActiveMode_Init(void)
+static void FS_ActiveMode_Start(bool read_config)
 {
 	uint8_t enable_flags;
 	bool isSystemHealthy = true;
@@ -62,17 +62,20 @@ void FS_ActiveMode_Init(void)
 	FS_SensorTime_Init();
 	FS_SensorTime_Start();
 
-	/* Initialize configuration */
-	FS_Config_Init();
-	if (FS_Config_Read("/config.txt") != FS_CONFIG_OK)
+	if (read_config)
 	{
-		FS_Config_Write("/config.txt");
-	}
+		/* Initialize configuration */
+		FS_Config_Init();
+		if (FS_Config_Read("/config.txt") != FS_CONFIG_OK)
+		{
+			FS_Config_Write("/config.txt");
+		}
 
-	/* Read selectable config */
-	if (f_chdir("/config") == FR_OK)
-	{
-		FS_Config_Read(FS_State_Get()->config_filename);
+		/* Read selectable config */
+		if (f_chdir("/config") == FR_OK)
+		{
+			FS_Config_Read(FS_State_Get()->config_filename);
+		}
 	}
 
 	if (FS_Config_Get()->al_mode != 0)
@@ -212,6 +215,16 @@ void FS_ActiveMode_Init(void)
 
 	/* Set the final health status */
 	FS_ActiveControl_SetHealthStatus(isSystemHealthy);
+}
+
+void FS_ActiveMode_Init(void)
+{
+	FS_ActiveMode_Start(true);
+}
+
+void FS_ActiveMode_InitWithConfig(void)
+{
+	FS_ActiveMode_Start(false);
 }
 
 void FS_ActiveMode_DeInit(void)

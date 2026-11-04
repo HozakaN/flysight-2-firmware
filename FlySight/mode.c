@@ -27,6 +27,7 @@
 #include "active_mode.h"
 #include "app_ble.h"
 #include "app_common.h"
+#include "app_mode.h"
 #include "button.h"
 #include "config_mode.h"
 #include "custom_app.h"
@@ -34,6 +35,7 @@
 #include "log.h"
 #include "mode.h"
 #include "pairing_mode.h"
+#include "resource_manager.h"
 #include "start_mode.h"
 #include "state.h"
 #include "stm32_seq.h"
@@ -55,6 +57,8 @@ static FS_Mode_State_t FS_Mode_State_Config(FS_Mode_Event_t event);
 static FS_Mode_State_t FS_Mode_State_USB(FS_Mode_Event_t event);
 static FS_Mode_State_t FS_Mode_State_Pairing(FS_Mode_Event_t event);
 static FS_Mode_State_t FS_Mode_State_Start(FS_Mode_Event_t event);
+static FS_Mode_State_t FS_Mode_State_App(FS_Mode_Event_t event);
+static FS_Mode_State_t FS_Mode_State_AppArmed(FS_Mode_Event_t event);
 static FS_Mode_State_t FS_Mode_EnterRequestedState(void);
 static void FS_Mode_ClearRequestedState(void);
 static void FS_Mode_ExecutePendingTerminalAction(void);
@@ -67,7 +71,9 @@ static FS_Mode_StateFunc_t *const mode_state_table[FS_MODE_STATE_COUNT] =
 	FS_Mode_State_Config,
 	FS_Mode_State_USB,
 	FS_Mode_State_Pairing,
-	FS_Mode_State_Start
+	FS_Mode_State_Start,
+	FS_Mode_State_App,
+	FS_Mode_State_AppArmed
 };
 
 static FS_Mode_State_t mode_state = FS_MODE_STATE_SLEEP;
@@ -79,6 +85,9 @@ static uint8_t queue_read = 0;
 static uint8_t queue_write = 0;
 
 static uint8_t timer_id;
+
+/* A request of an application has been accepted and waits for the mode task */
+static bool app_request_pending = false;
 
 typedef enum
 {
@@ -93,7 +102,8 @@ Button_State_t button_state;
 static bool FS_Mode_HasPendingRequest(void)
 {
 	return (requested_state != FS_MODE_STATE_COUNT) ||
-		   (pending_terminal_action != FS_TERMINAL_ACTION_NONE);
+		   (pending_terminal_action != FS_TERMINAL_ACTION_NONE) ||
+		   app_request_pending;
 }
 
 static FS_Mode_RequestResult_t FS_Mode_ValidateStateRequest(FS_Mode_State_t target_state)
@@ -331,6 +341,15 @@ static FS_Mode_State_t FS_Mode_State_Sleep(FS_Mode_Event_t event)
 	{
 		next_mode = FS_Mode_EnterRequestedState();
 	}
+	else if (event == FS_MODE_EVENT_APP_ENTER)
+	{
+		// Forget a press that had begun
+		HW_TS_Stop(timer_id);
+		button_state = BUTTON_IDLE;
+
+		FS_AppMode_Init();
+		next_mode = FS_MODE_STATE_APP;
+	}
 
 	return next_mode;
 }
@@ -498,6 +517,83 @@ static FS_Mode_State_t FS_Mode_State_Start(FS_Mode_Event_t event)
 	return next_mode;
 }
 
+static FS_Mode_State_t FS_Mode_State_App(FS_Mode_Event_t event)
+{
+	FS_Mode_State_t next_mode = FS_MODE_STATE_APP;
+
+	if (event == FS_MODE_EVENT_APP_ARM)
+	{
+		FS_AppMode_Arm();
+		next_mode = FS_MODE_STATE_APP_ARMED;
+	}
+	else if ((event == FS_MODE_EVENT_APP_EXIT) || (event == FS_MODE_EVENT_BUTTON_PRESSED))
+	{
+		FS_AppMode_DeInit();
+		next_mode = FS_MODE_STATE_SLEEP;
+	}
+	else if (event == FS_MODE_EVENT_REQUEST_STATE)
+	{
+		if (requested_state == FS_MODE_STATE_SLEEP)
+		{
+			FS_AppMode_DeInit();
+			next_mode = FS_MODE_STATE_SLEEP;
+		}
+		FS_Mode_ClearRequestedState();
+	}
+	else if (event == FS_MODE_EVENT_TERMINAL_ACTION)
+	{
+		FS_AppMode_DeInit();
+		next_mode = FS_MODE_STATE_SLEEP;
+	}
+
+	return next_mode;
+}
+
+static FS_Mode_State_t FS_Mode_State_AppArmed(FS_Mode_Event_t event)
+{
+	FS_Mode_State_t next_mode = FS_MODE_STATE_APP_ARMED;
+
+	if (event == FS_MODE_EVENT_BUTTON_PRESSED)
+	{
+		HW_TS_Start(timer_id, HOLD_TIMEOUT);
+	}
+	else if (event == FS_MODE_EVENT_BUTTON_RELEASED)
+	{
+		HW_TS_Stop(timer_id);
+	}
+	else if (event == FS_MODE_EVENT_TIMER)
+	{
+		// A long press ends APP mode, as it ends active mode
+		FS_AppMode_DeInit();
+		next_mode = FS_MODE_STATE_SLEEP;
+	}
+	else if (event == FS_MODE_EVENT_APP_DISARM)
+	{
+		HW_TS_Stop(timer_id);
+		FS_AppMode_Disarm();
+		next_mode = FS_MODE_STATE_APP;
+	}
+	else if (event == FS_MODE_EVENT_REQUEST_STATE)
+	{
+		// As in active mode: a request for sleep ends the armed APP mode
+		if (requested_state == FS_MODE_STATE_SLEEP)
+		{
+			HW_TS_Stop(timer_id);
+			FS_AppMode_DeInit();
+			next_mode = FS_MODE_STATE_SLEEP;
+		}
+		FS_Mode_ClearRequestedState();
+	}
+	else if (event == FS_MODE_EVENT_TERMINAL_ACTION)
+	{
+		HW_TS_Stop(timer_id);
+		FS_AppMode_DeInit();
+		next_mode = FS_MODE_STATE_SLEEP;
+	}
+
+	return next_mode;
+}
+
 static FS_Mode_State_t FS_Mode_EnterRequestedState(void)
 {
 	FS_Mode_State_t next_mode = FS_MODE_STATE_SLEEP;
@@ -593,6 +689,11 @@ static void FS_Mode_Update(void)
             /* Notify BLE about the updated mode (cast enum -> 1-byte) */
             Custom_Mode_Update((uint8_t) nextMode);
         }
+        else if (app_request_pending && (event >= FS_MODE_EVENT_APP_ENTER))
+        {
+            /* A request of an application that changed nothing: it hears the mode it is still in */
+            Custom_Mode_Update((uint8_t) nextMode);
+        }
 
         if ((pending_terminal_action != FS_TERMINAL_ACTION_NONE) &&
             (mode_state == FS_MODE_STATE_SLEEP))
@@ -600,6 +701,9 @@ static void FS_Mode_Update(void)
             FS_Mode_ExecutePendingTerminalAction();
         }
     }
+
+    /* Every request is done, or was lost if the queue overflowed: either way none waits */
+    app_request_pending = false;
 }
 
 static void FS_Mode_Timer(void)
@@ -631,4 +735,63 @@ void FS_Mode_Init(void)
 FS_Mode_State_t FS_Mode_State(void)
 {
 	return mode_state;
+}
+
+FS_Mode_RequestResult_t FS_Mode_RequestApp(FS_Mode_Event_t event)
+{
+	FS_Mode_State_t from;
+
+	switch (event)
+	{
+	case FS_MODE_EVENT_APP_ENTER:
+		from = FS_MODE_STATE_SLEEP;
+		break;
+	case FS_MODE_EVENT_APP_ARM:
+	case FS_MODE_EVENT_APP_EXIT:
+		from = FS_MODE_STATE_APP;
+		break;
+	case FS_MODE_EVENT_APP_DISARM:
+		from = FS_MODE_STATE_APP_ARMED;
+		break;
+	default:
+		return FS_MODE_REQUEST_NOT_ALLOWED;
+	}
+
+	// One request at a time, of an application or of DS_Control_Point
+	if (FS_Mode_HasPendingRequest())
+	{
+		return FS_MODE_REQUEST_BUSY;
+	}
+
+	if (mode_state != from)
+	{
+		return FS_MODE_REQUEST_NOT_ALLOWED;
+	}
+
+	// Arming opens the log: not during a transfer of files
+	if ((event == FS_MODE_EVENT_APP_ARM) && FS_ResourceManager_IsInUse(FS_RESOURCE_FATFS))
+	{
+		return FS_MODE_REQUEST_BUSY;
+	}
+
+	app_request_pending = true;
+	FS_Mode_PushQueue(event);
+
+	return FS_MODE_REQUEST_ACCEPTED;
+}
+
+bool FS_Mode_AppSettingsOpen(void)
+{
+	return ((mode_state == FS_MODE_STATE_APP) || (mode_state == FS_MODE_STATE_APP_ARMED))
+			&& !app_request_pending;
+}
+
+void FS_Mode_AppDisconnected(void)
+{
+	// A request still waiting is made first, and the link ends after it: an APP mode about
+	// to begin ends right away, one about to be armed stays armed
+	if ((mode_state == FS_MODE_STATE_APP) || app_request_pending)
+	{
+		FS_Mode_PushQueue(FS_MODE_EVENT_APP_EXIT);
+	}
 }

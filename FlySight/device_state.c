@@ -25,7 +25,8 @@
 #include <stdio.h>      // For snprintf
 #include <stdbool.h>
 
-#include "main.h"
+#include "main.h"       // For NVIC_SystemReset and APP_DBG_MSG
+#include "app_mode.h"
 #include "device_state.h"
 #include "control_point_protocol.h"
 #include "custom_stm.h"
@@ -69,6 +70,22 @@ typedef struct
     bool waiting_for_completion;
 } DS_PendingRequest_t;
 
+// APP mode (Docs/ble.md): ON, then SET_PARAM as many times as needed, ARM, DISARM, OFF.
+// The answer says whether the command is accepted; DS_Mode says when the mode has changed.
+// Settings are applied at ARM: one given while armed waits for the next ARM.
+#define DS_CMD_APP_MODE_ON     0x20 // Payload: (none). From SLEEP only
+#define DS_CMD_APP_SET_PARAM   0x21 // Payload: [line of config.txt, ASCII, 1 to 19 bytes]. In APP mode
+#define DS_CMD_APP_ARM         0x22 // Payload: (none). In APP mode, disarmed
+#define DS_CMD_APP_DISARM      0x23 // Payload: (none). In APP mode, armed
+#define DS_CMD_APP_MODE_OFF    0x24 // Payload: (none). In APP mode, disarmed
+#define DS_CMD_APP_GET_PARAM   0x25 // Payload: [name of a setting, ASCII, 1 to 19 bytes]. In APP mode
+                                    // Response Data: its lines ("Rate 200\n"), in one or more responses
+#define DS_CMD_APP_GET_PARAMS  0x26 // Payload: (none). In APP mode
+                                    // Response Data: the lines of every setting, in one or more responses
+
+// A write carries 20 bytes at most: the opcode, and 19 for a setting
+#define SETTING_MAX_LEN        19
+
 extern uint8_t SizeDs_Control_Point; // From custom_stm.c
 
 static uint8_t response_timer_id;
@@ -95,10 +112,124 @@ static void send_response(uint8_t received_cmd_opcode, uint8_t status,
                           const uint8_t *response_data,
                           uint8_t response_data_len,
                           BLE_TX_Queue_callback_t callback);
+// A reading of settings goes out as lines of text cut into as many responses as it takes: every
+// response but the last is full, and the last is shorter, empty if need be.
+static struct {
+    bool     active;
+    uint8_t  opcode;
+    char     name[SETTING_MAX_LEN + 1];         // The setting read, empty for all of them
+    uint16_t index;                             // The next line of FS_Config_GetParam()
+    char     line[FS_CONFIG_LINE_MAX_LEN + 2];  // The line going out, with its '\n'
+    uint8_t  offset;                            // What of it is out
+} reading;
 
 void DeviceState_Init(void) {
     HW_TS_Create(CFG_TIM_PROC_ID_ISR, &response_timer_id,
                  hw_ts_SingleShot, response_fallback_timer);
+}
+
+static uint8_t app_request_status(FS_Mode_Event_t event, uint8_t params_len) {
+    if (params_len != 0) {
+        return CP_STATUS_INVALID_PARAMETER;
+    }
+
+    switch (FS_Mode_RequestApp(event)) {
+        case FS_MODE_REQUEST_ACCEPTED:
+            return CP_STATUS_SUCCESS;
+        case FS_MODE_REQUEST_BUSY:
+            return CP_STATUS_BUSY;
+        default:
+            return CP_STATUS_OPERATION_NOT_PERMITTED;
+    }
+}
+
+static uint8_t app_set_param_status(const uint8_t *params, uint8_t params_len) {
+    char line[SETTING_MAX_LEN + 1];
+
+    if (!FS_Mode_AppSettingsOpen()) {
+        return CP_STATUS_OPERATION_NOT_PERMITTED;
+    }
+    if (reading.active) {
+        return CP_STATUS_BUSY;
+    }
+
+    // Text without a terminator: a line of config.txt
+    if (params_len == 0 || params_len > SETTING_MAX_LEN || memchr(params, '\0', params_len) != NULL) {
+        return CP_STATUS_INVALID_PARAMETER;
+    }
+    memcpy(line, params, params_len);
+    line[params_len] = '\0';
+
+    return (FS_AppMode_SetParam(line) == FS_CONFIG_OK) ? CP_STATUS_SUCCESS : CP_STATUS_INVALID_PARAMETER;
+}
+
+// Gets a reading of settings ready: GET_PARAM reads the setting named in [params], GET_PARAMS all of them
+static uint8_t app_get_status(uint8_t opcode, const uint8_t *params, uint8_t params_len) {
+    if (!FS_Mode_AppSettingsOpen()) {
+        return CP_STATUS_OPERATION_NOT_PERMITTED;
+    }
+    // One reading at a time, and room to send its first response
+    if (reading.active || BLE_TX_Queue_GetNextTxPacket() == NULL) {
+        return CP_STATUS_BUSY;
+    }
+
+    if (opcode == DS_CMD_APP_GET_PARAM) {
+        if (params_len == 0 || params_len > SETTING_MAX_LEN || memchr(params, '\0', params_len) != NULL) {
+            return CP_STATUS_INVALID_PARAMETER;
+        }
+        memcpy(reading.name, params, params_len);
+        reading.name[params_len] = '\0';
+        if (!FS_Config_IsParam(reading.name)) {
+            return CP_STATUS_INVALID_PARAMETER;
+        }
+    } else {
+        if (params_len != 0) {
+            return CP_STATUS_INVALID_PARAMETER;
+        }
+        reading.name[0] = '\0';
+    }
+
+    reading.opcode = opcode;
+    reading.index = 0;
+    reading.line[0] = '\0';
+    reading.offset = 0;
+    return CP_STATUS_SUCCESS;
+}
+
+// Puts the next line of the reading in reading.line, false after the last one
+static bool reading_next_line(void) {
+    char line[FS_CONFIG_LINE_MAX_LEN + 1];
+
+    while (FS_Config_GetParam(reading.index++, line, sizeof(line))) {
+        if (reading.name[0] == '\0' || FS_Config_ParamIs(line, reading.name)) {
+            snprintf(reading.line, sizeof(reading.line), "%s\n", line);
+            reading.offset = 0;
+            return true;
+        }
+    }
+    return false;
+}
+
+// Sends the next response of the reading, and once it is sent, the one after (BLE_TX_Queue callback)
+static void reading_send(void) {
+    uint8_t packet[3 + MAX_CP_OPTIONAL_RESPONSE_DATA_LEN];
+    uint8_t len = 0;
+
+    while (len < MAX_CP_OPTIONAL_RESPONSE_DATA_LEN) {
+        if (reading.line[reading.offset] == '\0' && !reading_next_line()) {
+            break;
+        }
+        packet[3 + len++] = (uint8_t) reading.line[reading.offset++];
+    }
+
+    // A response that is not full is the last one
+    reading.active = (len == MAX_CP_OPTIONAL_RESPONSE_DATA_LEN);
+
+    packet[0] = CP_RESPONSE_ID;
+    packet[1] = reading.opcode;
+    packet[2] = CP_STATUS_SUCCESS;
+    BLE_TX_Queue_SendTxPacket(CUSTOM_STM_DS_CONTROL_POINT, packet, 3 + len,
+                              &SizeDs_Control_Point, reading.active ? reading_send : 0);
 }
 
 // Helper to convert a uint32_t array (like device ID) to a hex string
@@ -136,7 +267,7 @@ void DeviceState_Handle_DS_ControlPointWrite(const uint8_t *payload, uint8_t len
         status = CP_STATUS_INVALID_PARAMETER;
     } else {
         received_cmd_opcode = payload[0];
-        // const uint8_t *params = &payload[1]; // No params used yet
+        const uint8_t *params = &payload[1];
         uint8_t params_len = length - 1;
 
         switch (received_cmd_opcode) {
@@ -210,10 +341,45 @@ void DeviceState_Handle_DS_ControlPointWrite(const uint8_t *payload, uint8_t len
                 }
                 break;
 
+            case DS_CMD_APP_MODE_ON:
+                status = app_request_status(FS_MODE_EVENT_APP_ENTER, params_len);
+                break;
+
+            case DS_CMD_APP_SET_PARAM:
+                status = app_set_param_status(params, params_len);
+                break;
+
+            case DS_CMD_APP_ARM:
+                status = app_request_status(FS_MODE_EVENT_APP_ARM, params_len);
+                break;
+
+            case DS_CMD_APP_DISARM:
+                status = app_request_status(FS_MODE_EVENT_APP_DISARM, params_len);
+                break;
+
+            case DS_CMD_APP_MODE_OFF:
+                status = app_request_status(FS_MODE_EVENT_APP_EXIT, params_len);
+                break;
+
+            case DS_CMD_APP_GET_PARAM:
+            case DS_CMD_APP_GET_PARAMS:
+                status = app_get_status(received_cmd_opcode, params, params_len);
+                break;
+
             default:
                 status = CP_STATUS_CMD_NOT_SUPPORTED;
                 break;
         }
+    }
+
+    // The settings read go out in as many responses as they take
+    if ((received_cmd_opcode == DS_CMD_APP_GET_PARAM || received_cmd_opcode == DS_CMD_APP_GET_PARAMS)
+            && status == CP_STATUS_SUCCESS) {
+        if (notification_enabled_flag) {
+            reading.active = true;
+            reading_send();
+        }
+        return;
     }
 
     if ((status == CP_STATUS_SUCCESS) &&

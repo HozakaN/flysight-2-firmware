@@ -351,6 +351,7 @@ void Custom_APP_Notification(Custom_App_ConnHandle_Not_evt_t *pNotification)
     case CUSTOM_DISCON_HANDLE_EVT :
       /* USER CODE BEGIN CUSTOM_DISCON_HANDLE_EVT */
       Custom_CRS_OnDisconnect();
+      FS_Mode_AppDisconnected();
       /* A packet held back for this link no longer waits for its confirmation */
       BLE_TX_Queue_TxPoolAvailableNotification();
       /* USER CODE END CUSTOM_DISCON_HANDLE_EVT */
@@ -566,12 +567,14 @@ static uint8_t calculate_battery_percentage(uint16_t voltage_mv) {
 }
 
 /* Outside active mode nothing measures the battery: the level would stay at 0 after
- * a start, and at the last value of the last active mode after that. */
+ * a start, and at the last value of the last active mode after that. Armed APP mode is
+ * active mode. */
 static void Custom_VBAT_Refresh(void)
 {
   uint16_t voltage_mv;
 
-  if ((FS_Mode_State() != FS_MODE_STATE_ACTIVE) && FS_VBAT_Measure(&voltage_mv))
+  if ((FS_Mode_State() != FS_MODE_STATE_ACTIVE) && (FS_Mode_State() != FS_MODE_STATE_APP_ARMED)
+      && FS_VBAT_Measure(&voltage_mv))
   {
     current_battery_level_percent = calculate_battery_percentage(voltage_mv);
   }

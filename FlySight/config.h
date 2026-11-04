@@ -24,12 +24,17 @@
 #ifndef CONFIG_H_
 #define CONFIG_H_
 
+#include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define FS_CONFIG_MAX_ALARMS    20
 #define FS_CONFIG_MAX_WINDOWS   2
 #define FS_CONFIG_MAX_SPEECH    3
 #define FS_CONFIG_MAX_AL_LINES  4
+
+// Longest line of config.txt an application may give as one setting
+#define FS_CONFIG_LINE_MAX_LEN  99
 
 #define FS_CONFIG_MODEL_PORTABLE     0
 #define FS_CONFIG_MODEL_STATIONARY   2
@@ -194,5 +199,36 @@ void FS_Config_Init(void);
 FS_Config_Result_t FS_Config_Read(const char *filename);
 FS_Config_Result_t FS_Config_Write(const char *filename);
 const FS_Config_Data_t *FS_Config_Get(void);
+
+/* Keeps the configuration as it is, and puts it back: what an application changes in APP mode
+ * stays in APP mode. */
+void FS_Config_Save(void);
+void FS_Config_Restore(void);
+
+/* Begins the configuration an application gives, from the initial configuration of the firmware
+ * (FS_Config_Init): no file is read. The first item it gives of a list (Alarm_Elev, Win_Top,
+ * Sp_Mode, AL_Line) replaces that list. */
+void FS_Config_BeginParams(void);
+
+/* Applies one setting an application gives, written as a line of config.txt ("Rate: 100", or
+ * "Rate 100"), with the names and the ranges of config.txt, to the configuration of the
+ * application: the configuration in use does not change until FS_Config_ApplyParams().
+ * FS_CONFIG_ERR, with nothing changed, for a name that config.txt does not know, a value out of
+ * its range, or a number that is not written as one. */
+FS_Config_Result_t FS_Config_SetParam(const char *line);
+
+/* Makes the configuration of the application the configuration in use. A list given after this
+ * replaces the one given before. */
+void FS_Config_ApplyParams(void);
+
+/* Writes line [index] of the configuration of the application ("Rate 200"), and false past the
+ * last one. The lines come in the order of config.txt, a list item after item; a text that is
+ * empty has none. Given back as settings from the initial configuration, they make the same
+ * configuration. */
+bool FS_Config_GetParam(uint16_t index, char *line, size_t size);
+/* Whether [line] of FS_Config_GetParam() is a line of the setting [name] */
+bool FS_Config_ParamIs(const char *line, const char *name);
+/* Whether [name] is a setting FS_Config_GetParam() writes, even when it has no line now */
+bool FS_Config_IsParam(const char *name);
 
 #endif /* CONFIG_H_ */

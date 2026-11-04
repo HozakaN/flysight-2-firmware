@@ -25,6 +25,9 @@
 #define ACTIVE_MODE_H_
 
 void FS_ActiveMode_Init(void);
+/* Active mode with the configuration as it is, without reading config.txt: the APP mode has built
+ * it, from the files and from the settings of the application. */
+void FS_ActiveMode_InitWithConfig(void);
 void FS_ActiveMode_DeInit(void);
 
 #endif /* ACTIVE_MODE_H_ */
