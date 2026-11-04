@@ -2,7 +2,7 @@
 
 Two tools that work through the ST-Link while the firmware runs: `vbus.py` (USB
 plug/unplug and the user button) and `ble_trace.py` (what the BLE stack reports,
-see below).
+see below). A third, `app_mode.py`, talks to the FlySight over BLE (see below).
 
 `vbus.py` drives a FlySight 2 through its ST-Link, so firmware can be tested
 without touching the USB cable. There is no CLI over USB: the device only
@@ -153,13 +153,40 @@ python vbus.py button
 #   ... connect from the Mac: CONNECTED, peer type "public", no peer RPA
 ```
 
+## APP mode (`app_mode.py`)
+
+Drives the APP mode over BLE as an application does (`Docs/ble.md`, "APP Mode"): each
+command is written to `DS_Control_Point`, the response is printed, and for a command that
+changes the mode, the new `DS_Mode`. Unlike the tools above it needs no ST-Link, but it needs
+`bleak` (`pip install bleak`) and a FlySight already bonded with the computer.
+
+```bash
+python app_mode.py mode                                  # read DS_Mode
+python app_mode.py on set "Rate 100" "Enable_Audio 0" arm  # one link: enter, settings, arm
+python app_mode.py set "Rate 50" get Rate               # armed or not; applied at the next arm
+python app_mode.py params                                # every setting, as lines of config.txt
+python app_mode.py disarm off                            # later, from another link
+python app_mode.py run --arm-for 30 "Rate 100"           # on, settings, arm, 30 s, disarm, off
+python app_mode.py raw 01                                # any DS_Control_Point command, in hex
+```
+
+The commands of one call share one link. A disarmed APP mode ends with its link, so
+`python app_mode.py on` alone enters APP mode and leaves it again when the tool exits; an
+armed one goes on. While it waits armed, `run` pings `FT_Packet_In`, since the FlySight closes
+a link with no write there for 30 s. Exit codes: 0 ok, 1 a command was refused or the mode is
+not the one expected, 2 error.
+
 ## Tests
 
 The tools' own tests need no hardware:
 
 ```bash
-python -m unittest test_vbus test_ble_trace
+python -m unittest test_vbus test_ble_trace test_app_mode
 ```
+
+`test_app_mode` also reads the opcodes, the modes, the UUIDs and the size of a response in
+the firmware sources,
+so it fails when the firmware and the tool no longer agree.
 
 `test_ble_trace` instruments a copy of the real sources, so it fails when a change in
 `app_ble.c` breaks one of the places the trace hooks into.
