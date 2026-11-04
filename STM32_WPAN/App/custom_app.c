@@ -351,6 +351,8 @@ void Custom_APP_Notification(Custom_App_ConnHandle_Not_evt_t *pNotification)
     case CUSTOM_DISCON_HANDLE_EVT :
       /* USER CODE BEGIN CUSTOM_DISCON_HANDLE_EVT */
       Custom_CRS_OnDisconnect();
+      /* A packet held back for this link no longer waits for its confirmation */
+      BLE_TX_Queue_TxPoolAvailableNotification();
       /* USER CODE END CUSTOM_DISCON_HANDLE_EVT */
       break;
 

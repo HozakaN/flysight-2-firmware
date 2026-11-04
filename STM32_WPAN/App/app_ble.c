@@ -865,6 +865,8 @@ SVCCTL_UserEvtFlowStatus_t SVCCTL_App_Notification(void *p_Pckt)
 
         /* USER CODE BEGIN BLUE_EVT */
         case ACI_GATT_TX_POOL_AVAILABLE_VSEVT_CODE:
+        case ACI_GATT_SERVER_CONFIRMATION_VSEVT_CODE:
+          /* Room in the TX pool, or the indication that held the next one back is confirmed */
           Custom_APP_TxPoolAvailableNotification();
           break;
         /* USER CODE END BLUE_EVT */

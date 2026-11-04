@@ -144,8 +144,12 @@ static void BLE_TX_Queue_Transmit(void)
 		}
 
 		status = Custom_STM_App_Update_Char(packet->opcode, packet->data);
-		if (status == BLE_STATUS_INSUFFICIENT_RESOURCES)
+		if ((status == BLE_STATUS_INSUFFICIENT_RESOURCES) ||
+				(status == HCI_COMMAND_DISALLOWED_ERR_CODE))
 		{
+			/* No room in the TX pool, or the client has not confirmed the
+			 * previous indication yet: keep the packet until the stack can
+			 * take it (TX pool available, confirmation or disconnection) */
 			tx_flow_status = 0;
 		}
 		else
