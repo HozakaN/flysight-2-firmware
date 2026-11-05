@@ -77,7 +77,7 @@ class FirmwareTests(unittest.TestCase):
     def test_the_opcodes(self):
         source = (REPO / "FlySight" / "device_state.c").read_text()
         firmware = {name: int(value, 16) for name, value in
-                    re.findall(r"#define DS_CMD_APP_(\w+)\s+(0x[0-9A-Fa-f]+)", source)}
+                    re.findall(r"#define DS_CMD_(?:REQUEST_)?APP_(\w+)\s+(0x[0-9A-Fa-f]+)", source)}
         self.assertEqual({"MODE_ON": OPCODES["on"], "SET_PARAM": OPCODES["set"], "ARM": OPCODES["arm"],
                           "DISARM": OPCODES["disarm"], "MODE_OFF": OPCODES["off"], "GET_PARAM": OPCODES["get"],
                           "GET_PARAMS": OPCODES["params"]}, firmware)

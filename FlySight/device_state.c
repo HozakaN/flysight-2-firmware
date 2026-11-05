@@ -73,11 +73,11 @@ typedef struct
 // APP mode (Docs/ble.md): ON, then SET_PARAM as many times as needed, ARM, DISARM, OFF.
 // The answer says whether the command is accepted; DS_Mode says when the mode has changed.
 // Settings are applied at ARM: one given while armed waits for the next ARM.
-#define DS_CMD_APP_MODE_ON     0x20 // Payload: (none). From SLEEP only
+#define DS_CMD_REQUEST_APP_MODE_ON  0x20 // Payload: (none). From SLEEP only
 #define DS_CMD_APP_SET_PARAM   0x21 // Payload: [line of config.txt, ASCII, 1 to 19 bytes]. In APP mode
 #define DS_CMD_APP_ARM         0x22 // Payload: (none). In APP mode, disarmed
 #define DS_CMD_APP_DISARM      0x23 // Payload: (none). In APP mode, armed
-#define DS_CMD_APP_MODE_OFF    0x24 // Payload: (none). In APP mode, disarmed
+#define DS_CMD_REQUEST_APP_MODE_OFF 0x24 // Payload: (none). In APP mode, disarmed
 #define DS_CMD_APP_GET_PARAM   0x25 // Payload: [name of a setting, ASCII, 1 to 19 bytes]. In APP mode
                                     // Response Data: its lines ("Rate 200\n"), in one or more responses
 #define DS_CMD_APP_GET_PARAMS  0x26 // Payload: (none). In APP mode
@@ -341,7 +341,7 @@ void DeviceState_Handle_DS_ControlPointWrite(const uint8_t *payload, uint8_t len
                 }
                 break;
 
-            case DS_CMD_APP_MODE_ON:
+            case DS_CMD_REQUEST_APP_MODE_ON:
                 status = app_request_status(FS_MODE_EVENT_APP_ENTER, params_len);
                 break;
 
@@ -357,7 +357,7 @@ void DeviceState_Handle_DS_ControlPointWrite(const uint8_t *payload, uint8_t len
                 status = app_request_status(FS_MODE_EVENT_APP_DISARM, params_len);
                 break;
 
-            case DS_CMD_APP_MODE_OFF:
+            case DS_CMD_REQUEST_APP_MODE_OFF:
                 status = app_request_status(FS_MODE_EVENT_APP_EXIT, params_len);
                 break;
 
@@ -536,7 +536,7 @@ static FS_Mode_RequestResult_t validate_terminal_request(void)
         return FS_MODE_REQUEST_BUSY;
     }
 
-    // APP mode is left with DS_CMD_APP_MODE_OFF first
+    // APP mode is left with DS_CMD_REQUEST_APP_MODE_OFF first
     if ((FS_Mode_State() == FS_MODE_STATE_USB) || FS_Mode_InApp()) {
         return FS_MODE_REQUEST_NOT_ALLOWED;
     }
@@ -557,7 +557,7 @@ static FS_Mode_RequestResult_t validate_mode_request(FS_Mode_State_t target_stat
         return FS_MODE_REQUEST_INVALID;
     }
 
-    // APP mode is left with DS_CMD_APP_MODE_OFF first
+    // APP mode is left with DS_CMD_REQUEST_APP_MODE_OFF first
     if ((current_state == FS_MODE_STATE_USB) || FS_Mode_InApp()) {
         return FS_MODE_REQUEST_NOT_ALLOWED;
     }

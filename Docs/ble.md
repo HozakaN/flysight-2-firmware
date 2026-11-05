@@ -351,16 +351,16 @@ Provides information about the device's current operational state and allows for
                 | `0x12` | `DS_CMD_REQUEST_START` | (none)                                    | SLEEP                  | (none) |
                 | `0x13` | `DS_CMD_REQUEST_CONFIG`| (none)                                    | SLEEP                  | (none) |
                 | `0x14` | `DS_CMD_REQUEST_PAIRING`| (none)                                   | SLEEP                  | (none) |
-                | `0x20` | `DS_CMD_APP_MODE_ON`   | (none)                                    | SLEEP                  | (none) |
+                | `0x20` | `DS_CMD_REQUEST_APP_MODE_ON` | (none)                                    | SLEEP                  | (none) |
                 | `0x21` | `DS_CMD_APP_SET_PARAM` | one line of `config.txt`, ASCII, 1 to 19 bytes, no terminator | APP, APP_ARMED | (none) |
                 | `0x22` | `DS_CMD_APP_ARM`       | (none)                                    | APP                    | (none) |
                 | `0x23` | `DS_CMD_APP_DISARM`    | (none)                                    | APP_ARMED              | (none) |
-                | `0x24` | `DS_CMD_APP_MODE_OFF`  | (none)                                    | APP                    | (none) |
+                | `0x24` | `DS_CMD_REQUEST_APP_MODE_OFF` | (none)                                    | APP                    | (none) |
                 | `0x25` | `DS_CMD_APP_GET_PARAM` | name of a setting, ASCII, 1 to 19 bytes, no terminator | APP, APP_ARMED | its lines, in one or more responses |
                 | `0x26` | `DS_CMD_APP_GET_PARAMS`| (none)                                    | APP, APP_ARMED         | the lines of every setting, in several responses |
 
             *   USB mode is not requestable over BLE. USB entry/exit remains controlled by VBUS and the USB host.
-            *   APP mode is left explicitly: in APP and APP_ARMED, `0x02`, `0x04` and `0x10` to `0x14` are answered `CP_STATUS_OPERATION_NOT_PERMITTED`. An application sends `DS_CMD_APP_MODE_OFF` first (after `DS_CMD_APP_DISARM` when armed).
+            *   APP mode is left explicitly: in APP and APP_ARMED, `0x02`, `0x04` and `0x10` to `0x14` are answered `CP_STATUS_OPERATION_NOT_PERMITTED`. An application sends `DS_CMD_REQUEST_APP_MODE_OFF` first (after `DS_CMD_APP_DISARM` when armed).
         *   **Indication Responses (FlySight to Central, if indications enabled):**
             *   Format: `[0xF0 (CP_RESPONSE_ID)] [Request Opcode] [Status] [Optional Data]`
             *   Query commands return optional data on success.
@@ -377,36 +377,36 @@ APP mode lets a connected application run the FlySight with its own configuratio
 **Lifecycle:**
 
 ```
-SLEEP --APP_MODE_ON--> APP --APP_ARM--> APP_ARMED
+SLEEP --REQUEST_APP_MODE_ON--> APP --APP_ARM--> APP_ARMED
                         ^                   |
                         +----APP_DISARM-----+
-APP --APP_MODE_OFF--> SLEEP
+APP --REQUEST_APP_MODE_OFF--> SLEEP
 
 APP_SET_PARAM, APP_GET_PARAM, APP_GET_PARAMS: in APP and APP_ARMED
 ```
 
-1.  `DS_CMD_APP_MODE_ON` (from SLEEP). The FlySight enters APP mode with the initial configuration of the firmware: `DS_Mode` becomes `0x06` and the LED pulses orange.
+1.  `DS_CMD_REQUEST_APP_MODE_ON` (from SLEEP). The FlySight enters APP mode with the initial configuration of the firmware: `DS_Mode` becomes `0x06` and the LED pulses orange.
 2.  `DS_CMD_APP_SET_PARAM`, once per setting. The settings are applied at the next `APP_ARM`.
 3.  `DS_CMD_APP_ARM`. The FlySight applies the settings given until then and starts Active mode with them (new session, logging, audio, real-time data): `DS_Mode` becomes `0x07`.
 4.  Armed, settings can still be given: they wait for the next `APP_ARM` and do not change the running session.
 5.  `DS_CMD_APP_DISARM`. Active mode stops, the session is closed, and `DS_Mode` is `0x06` again. The next `APP_ARM` starts a new session with every setting given so far.
-6.  `DS_CMD_APP_MODE_OFF` (disarmed only). APP mode ends, the configuration of the files is back, and `DS_Mode` becomes `0x00`.
+6.  `DS_CMD_REQUEST_APP_MODE_OFF` (disarmed only). APP mode ends, the configuration of the files is back, and `DS_Mode` becomes `0x00`.
 
-**The response and `DS_Mode`.** `CP_STATUS_SUCCESS` to `APP_MODE_ON`, `APP_ARM`, `APP_DISARM` or `APP_MODE_OFF` means the command is accepted; the FlySight then changes mode and indicates the new `DS_Mode`. An application should wait for that indication before its next command (a command sent before it is answered `CP_STATUS_BUSY`, and settings are refused). If the change could not be made (the USB cable was plugged in meanwhile, for example), `DS_Mode` is indicated again with the mode the FlySight stayed in. `APP_ARM` is answered `CP_STATUS_BUSY` while a file transfer uses the microSD card, since the session needs it.
+**The response and `DS_Mode`.** `CP_STATUS_SUCCESS` to `REQUEST_APP_MODE_ON`, `APP_ARM`, `APP_DISARM` or `REQUEST_APP_MODE_OFF` means the command is accepted; the FlySight then changes mode and indicates the new `DS_Mode`. An application should wait for that indication before its next command (a command sent before it is answered `CP_STATUS_BUSY`, and settings are refused). If the change could not be made (the USB cable was plugged in meanwhile, for example), `DS_Mode` is indicated again with the mode the FlySight stayed in. `APP_ARM` is answered `CP_STATUS_BUSY` while a file transfer uses the microSD card, since the session needs it.
 
 **Settings.** The payload of `DS_CMD_APP_SET_PARAM` is one line of `config.txt`, with its names, its units and its ranges: `Rate: 100` or `Rate 100` (the second form leaves room for longer values: `Alarm_File 12345678` fits in 19 bytes). A comment after `;` is ignored. A setting is refused with `CP_STATUS_INVALID_PARAMETER`, and nothing changes, when its name is unknown (names are case sensitive), its value is out of the range `config.txt` accepts, or a number is not written as one (`Rate: 100x`).
 
-*   Lists (`Alarm_Elev`, `Win_Top`, `Sp_Mode`, `AL_Line`) are empty in the initial configuration. The first item the application gives of a list, since `APP_MODE_ON` or since the last `APP_ARM`, replaces that list; the next items are added to it. To change a list, give it whole again. An attribute (`Alarm_Type`, `Alarm_File`, `Win_Bottom`, `Sp_Units`, `Sp_Dec`, `AL_Units`, `AL_Dec`) applies to the last item the application gave, and is refused before the application has given an item of that list.
+*   Lists (`Alarm_Elev`, `Win_Top`, `Sp_Mode`, `AL_Line`) are empty in the initial configuration. The first item the application gives of a list, since `REQUEST_APP_MODE_ON` or since the last `APP_ARM`, replaces that list; the next items are added to it. To change a list, give it whole again. An attribute (`Alarm_Type`, `Alarm_File`, `Win_Bottom`, `Sp_Units`, `Sp_Dec`, `AL_Units`, `AL_Dec`) applies to the last item the application gave, and is refused before the application has given an item of that list.
 *   `Device_ID` does not fit in 19 bytes: navigation stays off in APP mode.
-*   Settings stay until APP mode ends: an application that wants to start from the initial configuration again sends `APP_MODE_OFF` and `APP_MODE_ON`.
+*   Settings stay until APP mode ends: an application that wants to start from the initial configuration again sends `REQUEST_APP_MODE_OFF` and `REQUEST_APP_MODE_ON`.
 
-**Reading the settings.** `DS_CMD_APP_GET_PARAM` reads one setting, named in its payload (`Rate`), and `DS_CMD_APP_GET_PARAMS` all of them, as the application builds them: the settings given since `APP_MODE_ON`, on top of the initial configuration, whether they are applied yet or not. They come as lines of text, one per setting, `Name value\n` in the units of `config.txt` (`Rate 200\n`), in the order of `config.txt`, a list item after item (`Alarm_Elev`, `Alarm_Type`, `Alarm_File`, then the next alarm). A text that is empty (`Init_File`, `AL_ID`) and an empty list have no line. Given back with `DS_CMD_APP_SET_PARAM` after `APP_MODE_ON`, the lines make the same configuration.
+**Reading the settings.** `DS_CMD_APP_GET_PARAM` reads one setting, named in its payload (`Rate`), and `DS_CMD_APP_GET_PARAMS` all of them, as the application builds them: the settings given since `REQUEST_APP_MODE_ON`, on top of the initial configuration, whether they are applied yet or not. They come as lines of text, one per setting, `Name value\n` in the units of `config.txt` (`Rate 200\n`), in the order of `config.txt`, a list item after item (`Alarm_Elev`, `Alarm_Type`, `Alarm_File`, then the next alarm). A text that is empty (`Init_File`, `AL_ID`) and an empty list have no line. Given back with `DS_CMD_APP_SET_PARAM` after `REQUEST_APP_MODE_ON`, the lines make the same configuration.
 
 *   The text is cut into as many responses as it takes, all with the opcode of the request and `CP_STATUS_SUCCESS`: every response but the last carries 17 bytes of text, and the last carries fewer, none if need be. An application puts the text of the responses together until one carries fewer than 17 bytes.
 *   `DS_CMD_APP_GET_PARAMS` gives about 50 lines (about 700 bytes, some 40 responses). Until its last response, a setting or another reading is answered `CP_STATUS_BUSY`.
 *   A name that is not a setting is answered `CP_STATUS_INVALID_PARAMETER`. `Window` is not one: it is read as `Win_Above` and `Win_Below`.
 
-**A lost link.** Disarmed, APP mode ends with the link, as if `APP_MODE_OFF` had been sent. Armed, the FlySight goes on with the settings of the application (a jump is never cut short by a lost link) until a reconnected application sends `APP_DISARM`, or the button is held as in Active mode. The [connection timeout](#pairing-bonding-and-security) applies in APP mode too: an application that stays connected writes the ping (`0xfe`) to `FT_Packet_In` at least every 30 seconds, otherwise the FlySight closes the link.
+**A lost link.** Disarmed, APP mode ends with the link, as if `REQUEST_APP_MODE_OFF` had been sent. Armed, the FlySight goes on with the settings of the application (a jump is never cut short by a lost link) until a reconnected application sends `APP_DISARM`, or the button is held as in Active mode. The [connection timeout](#pairing-bonding-and-security) applies in APP mode too: an application that stays connected writes the ping (`0xfe`) to `FT_Packet_In` at least every 30 seconds, otherwise the FlySight closes the link.
 
 **The button.** Disarmed, a press ends APP mode. Armed, holding it ends APP mode, as it ends Active mode.
 

@@ -86,7 +86,7 @@ FS_Mode_RequestResult_t FS_Mode_RequestTerminalAction(FS_TerminalAction_t action
  * DS_Mode tells the application. BUSY while a request already accepted waits for the mode task. */
 FS_Mode_RequestResult_t FS_Mode_RequestApp(FS_Mode_Event_t event);
 /* Whether the FlySight is in APP mode, armed or not: the requests of DS_Control_Point other than
- * those of APP mode are refused there, APP mode being left with DS_CMD_APP_MODE_OFF only */
+ * those of APP mode are refused there, APP mode being left with DS_CMD_REQUEST_APP_MODE_OFF only */
 bool FS_Mode_InApp(void);
 /* Whether an application may give or read settings now: in APP mode, armed or not, with no request waiting */
 bool FS_Mode_AppSettingsOpen(void);

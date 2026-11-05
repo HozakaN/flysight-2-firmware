@@ -122,7 +122,7 @@ static FS_Mode_RequestResult_t FS_Mode_ValidateStateRequest(FS_Mode_State_t targ
 			 (target_state == FS_MODE_STATE_USB) ||
 			 FS_Mode_InApp())
 	{
-		// APP mode is left with an explicit APP_MODE_OFF only
+		// APP mode is left with an explicit REQUEST_APP_MODE_OFF only
 		result = FS_MODE_REQUEST_NOT_ALLOWED;
 	}
 	else if ((mode_state != FS_MODE_STATE_SLEEP) &&
@@ -148,7 +148,7 @@ static FS_Mode_RequestResult_t FS_Mode_ValidateTerminalAction(FS_TerminalAction_
 	}
 	else if ((mode_state == FS_MODE_STATE_USB) || FS_Mode_InApp())
 	{
-		// APP mode is left with an explicit APP_MODE_OFF only
+		// APP mode is left with an explicit REQUEST_APP_MODE_OFF only
 		result = FS_MODE_REQUEST_NOT_ALLOWED;
 	}
 
