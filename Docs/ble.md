@@ -343,10 +343,10 @@ Provides information about the device's current operational state and allows for
                 | Opcode | Command                | Payload                                   | Accepted in            | Response data |
                 | :----- | :--------------------- | :---------------------------------------- | :--------------------- | :------------ |
                 | `0x01` | `DS_CMD_GET_FW_VERSION`| (none)                                    | any mode               | firmware version, ASCII |
-                | `0x02` | `DS_CMD_REBOOT_DEVICE` | (none)                                    | any mode but USB       | (none); the FlySight returns to sleep, then resets |
+                | `0x02` | `DS_CMD_REBOOT_DEVICE` | (none)                                    | any mode but USB and APP | (none); the FlySight returns to sleep, then resets |
                 | `0x03` | `DS_CMD_GET_DEVICE_ID` | (none)                                    | any mode               | device ID, 24 hexadecimal digits, ASCII |
-                | `0x04` | `DS_CMD_INSTALL_UPLOADED_FIRMWARE` | (none)                        | any mode but USB       | (none); the FlySight returns to sleep, writes `STANDALONE_LOADER_DWL_REQ` to the bootloader mailbox, then resets |
-                | `0x10` | `DS_CMD_REQUEST_SLEEP` | (none)                                    | any mode but USB       | (none) |
+                | `0x04` | `DS_CMD_INSTALL_UPLOADED_FIRMWARE` | (none)                        | any mode but USB and APP | (none); the FlySight returns to sleep, writes `STANDALONE_LOADER_DWL_REQ` to the bootloader mailbox, then resets |
+                | `0x10` | `DS_CMD_REQUEST_SLEEP` | (none)                                    | any mode but USB and APP | (none) |
                 | `0x11` | `DS_CMD_REQUEST_ACTIVE`| (none)                                    | SLEEP                  | (none) |
                 | `0x12` | `DS_CMD_REQUEST_START` | (none)                                    | SLEEP                  | (none) |
                 | `0x13` | `DS_CMD_REQUEST_CONFIG`| (none)                                    | SLEEP                  | (none) |
@@ -360,14 +360,14 @@ Provides information about the device's current operational state and allows for
                 | `0x26` | `DS_CMD_APP_GET_PARAMS`| (none)                                    | APP, APP_ARMED         | the lines of every setting, in several responses |
 
             *   USB mode is not requestable over BLE. USB entry/exit remains controlled by VBUS and the USB host.
-            *   `DS_CMD_REQUEST_SLEEP` from APP or APP_ARMED ends APP mode, as `DS_CMD_APP_MODE_OFF` does; a reset or an install from APP mode ends it first too.
+            *   APP mode is left explicitly: in APP and APP_ARMED, `0x02`, `0x04` and `0x10` to `0x14` are answered `CP_STATUS_OPERATION_NOT_PERMITTED`. An application sends `DS_CMD_APP_MODE_OFF` first (after `DS_CMD_APP_DISARM` when armed).
         *   **Indication Responses (FlySight to Central, if indications enabled):**
             *   Format: `[0xF0 (CP_RESPONSE_ID)] [Request Opcode] [Status] [Optional Data]`
             *   Query commands return optional data on success.
             *   `0x01` (`CP_STATUS_SUCCESS`): done, or for reset/install/mode requests and the APP mode commands that change the mode, accepted. A reset or install is started after response progress or a short fallback timeout.
             *   `0x02` (`CP_STATUS_CMD_NOT_SUPPORTED`): unknown opcode.
             *   `0x03` (`CP_STATUS_INVALID_PARAMETER`): a payload where none is expected, or a setting that is refused (see [APP Mode](#app-mode)).
-            *   `0x05` (`CP_STATUS_OPERATION_NOT_PERMITTED`): the request is not allowed from the current mode or by policy, including all reset/install/mode requests while USB mode is active.
+            *   `0x05` (`CP_STATUS_OPERATION_NOT_PERMITTED`): the request is not allowed from the current mode or by policy, including all reset/install/mode requests while USB mode or APP mode is active.
             *   `0x06` (`CP_STATUS_BUSY`): another reset/install/mode request or APP mode command is still being carried out, the responses of a reading of settings are still going out, or a file transfer is using the microSD card. Try again.
 
 #### APP Mode

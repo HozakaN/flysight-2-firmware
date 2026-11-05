@@ -119,8 +119,10 @@ static FS_Mode_RequestResult_t FS_Mode_ValidateStateRequest(FS_Mode_State_t targ
 		result = FS_MODE_REQUEST_BUSY;
 	}
 	else if ((mode_state == FS_MODE_STATE_USB) ||
-			 (target_state == FS_MODE_STATE_USB))
+			 (target_state == FS_MODE_STATE_USB) ||
+			 FS_Mode_InApp())
 	{
+		// APP mode is left with an explicit APP_MODE_OFF only
 		result = FS_MODE_REQUEST_NOT_ALLOWED;
 	}
 	else if ((mode_state != FS_MODE_STATE_SLEEP) &&
@@ -144,8 +146,9 @@ static FS_Mode_RequestResult_t FS_Mode_ValidateTerminalAction(FS_TerminalAction_
 	{
 		result = FS_MODE_REQUEST_BUSY;
 	}
-	else if (mode_state == FS_MODE_STATE_USB)
+	else if ((mode_state == FS_MODE_STATE_USB) || FS_Mode_InApp())
 	{
+		// APP mode is left with an explicit APP_MODE_OFF only
 		result = FS_MODE_REQUEST_NOT_ALLOWED;
 	}
 
@@ -531,20 +534,6 @@ static FS_Mode_State_t FS_Mode_State_App(FS_Mode_Event_t event)
 		FS_AppMode_DeInit();
 		next_mode = FS_MODE_STATE_SLEEP;
 	}
-	else if (event == FS_MODE_EVENT_REQUEST_STATE)
-	{
-		if (requested_state == FS_MODE_STATE_SLEEP)
-		{
-			FS_AppMode_DeInit();
-			next_mode = FS_MODE_STATE_SLEEP;
-		}
-		FS_Mode_ClearRequestedState();
-	}
-	else if (event == FS_MODE_EVENT_TERMINAL_ACTION)
-	{
-		FS_AppMode_DeInit();
-		next_mode = FS_MODE_STATE_SLEEP;
-	}
 
 	return next_mode;
 }
@@ -572,23 +561,6 @@ static FS_Mode_State_t FS_Mode_State_AppArmed(FS_Mode_Event_t event)
 		HW_TS_Stop(timer_id);
 		FS_AppMode_Disarm();
 		next_mode = FS_MODE_STATE_APP;
-	}
-	else if (event == FS_MODE_EVENT_REQUEST_STATE)
-	{
-		// As in active mode: a request for sleep ends the armed APP mode
-		if (requested_state == FS_MODE_STATE_SLEEP)
-		{
-			HW_TS_Stop(timer_id);
-			FS_AppMode_DeInit();
-			next_mode = FS_MODE_STATE_SLEEP;
-		}
-		FS_Mode_ClearRequestedState();
-	}
-	else if (event == FS_MODE_EVENT_TERMINAL_ACTION)
-	{
-		HW_TS_Stop(timer_id);
-		FS_AppMode_DeInit();
-		next_mode = FS_MODE_STATE_SLEEP;
 	}
 
 	return next_mode;
@@ -778,6 +750,11 @@ FS_Mode_RequestResult_t FS_Mode_RequestApp(FS_Mode_Event_t event)
 	FS_Mode_PushQueue(event);
 
 	return FS_MODE_REQUEST_ACCEPTED;
+}
+
+bool FS_Mode_InApp(void)
+{
+	return (mode_state == FS_MODE_STATE_APP) || (mode_state == FS_MODE_STATE_APP_ARMED);
 }
 
 bool FS_Mode_AppSettingsOpen(void)

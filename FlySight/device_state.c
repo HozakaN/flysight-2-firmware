@@ -536,7 +536,8 @@ static FS_Mode_RequestResult_t validate_terminal_request(void)
         return FS_MODE_REQUEST_BUSY;
     }
 
-    if (FS_Mode_State() == FS_MODE_STATE_USB) {
+    // APP mode is left with DS_CMD_APP_MODE_OFF first
+    if ((FS_Mode_State() == FS_MODE_STATE_USB) || FS_Mode_InApp()) {
         return FS_MODE_REQUEST_NOT_ALLOWED;
     }
 
@@ -556,7 +557,8 @@ static FS_Mode_RequestResult_t validate_mode_request(FS_Mode_State_t target_stat
         return FS_MODE_REQUEST_INVALID;
     }
 
-    if (current_state == FS_MODE_STATE_USB) {
+    // APP mode is left with DS_CMD_APP_MODE_OFF first
+    if ((current_state == FS_MODE_STATE_USB) || FS_Mode_InApp()) {
         return FS_MODE_REQUEST_NOT_ALLOWED;
     }
 
