@@ -28,6 +28,7 @@
 #include "config.h"
 #include "imu.h"
 #include "log.h"
+#include "replay.h"
 #include "sensor_time.h"
 #include "stm32_seq.h"
 
@@ -96,6 +97,7 @@ static int32_t gyroFactor;
 
 static uint8_t dataBuf[15];
 static FS_IMU_Data_t imuData;
+static FS_IMU_Data_t replayData;
 
 static volatile bool handleRead  = false;
 static volatile bool busy = false;
@@ -515,7 +517,8 @@ static void FS_IMU_Read_Callback(HAL_StatusTypeDef result)
 		FS_IMU_Int1Exti_Enable();
 	}
 
-	if (shouldLog)
+	// During a replay, the IMU keeps running and its values are dropped
+	if (shouldLog && !FS_Replay_IsActive())
 	{
 		FS_IMU_DataReady_Callback();
 	}
@@ -523,7 +526,13 @@ static void FS_IMU_Read_Callback(HAL_StatusTypeDef result)
 
 const FS_IMU_Data_t *FS_IMU_GetData(void)
 {
-	return &imuData;
+	return FS_Replay_IsActive() ? &replayData : &imuData;
+}
+
+void FS_IMU_Replay(const FS_IMU_Data_t *data)
+{
+	replayData = *data;
+	FS_IMU_DataReady_Callback();
 }
 
 __weak void FS_IMU_DataReady_Callback(void)

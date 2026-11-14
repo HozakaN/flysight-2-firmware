@@ -27,6 +27,7 @@
 #include "hts221.h"
 #include "hum.h"
 #include "log.h"
+#include "replay.h"
 #include "sensor.h"
 #include "sensor_time.h"
 
@@ -243,7 +244,11 @@ static void FS_HTS221_Read_Callback(HAL_StatusTypeDef result)
 
 		humData->temperature = (n / d + T0_degC_x8_u16 * 10) / 8;
 
-		FS_Hum_DataReady_Callback();
+		// During a replay, the sensor keeps running and its values are dropped
+		if (!FS_Replay_IsActive())
+		{
+			FS_Hum_DataReady_Callback();
+		}
 	}
 	else
 	{

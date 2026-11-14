@@ -26,6 +26,7 @@
 #include "hts221.h"
 #include "hum.h"
 #include "log.h"
+#include "replay.h"
 #include "sht4x.h"
 
 #define HUM_INIT_TIMEOUT 1000
@@ -38,6 +39,7 @@ typedef struct
 
 static FS_Hum_Interface_t humInterface;
 static FS_Hum_Data_t humData;
+static FS_Hum_Data_t replayData;
 
 typedef enum {
     HUM_STATE_UNINITIALIZED = 0,
@@ -120,7 +122,13 @@ void FS_Hum_Read(void)
 
 const FS_Hum_Data_t *FS_Hum_GetData(void)
 {
-	return &humData;
+	return FS_Replay_IsActive() ? &replayData : &humData;
+}
+
+void FS_Hum_Replay(const FS_Hum_Data_t *data)
+{
+	replayData = *data;
+	FS_Hum_DataReady_Callback();
 }
 
 __weak void FS_Hum_DataReady_Callback(void)

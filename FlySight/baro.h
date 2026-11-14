@@ -38,4 +38,7 @@ void FS_Baro_Read(void);
 const FS_Baro_Data_t *FS_Baro_GetData(void);
 void FS_Baro_DataReady_Callback(void);
 
+// Replay (replay.h): a value of the files, given as if this sensor had measured it
+void FS_Baro_Replay(const FS_Baro_Data_t *data);
+
 #endif /* BARO_H_ */

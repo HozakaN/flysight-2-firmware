@@ -80,6 +80,18 @@ typedef struct
 	unsigned char buf[GNSS_RAW_BUF_LEN];
 } FS_GNSS_Raw_t;
 
+typedef struct
+{
+	uint64_t time;      // Sensor time of reception    (us)
+	uint16_t year;      // UTC of the solution
+	uint8_t  month;
+	uint8_t  day;
+	uint8_t  hour;
+	uint8_t  min;
+	uint8_t  sec;
+	int32_t  nano;      // Nanoseconds of second        (ns)
+} FS_GNSS_UtcTime_t;
+
 void FS_GNSS_Init(void);
 void FS_GNSS_DeInit(void);
 
@@ -98,5 +110,13 @@ void FS_GNSS_RawReady_SetCallback(void (*callback)(void));
 
 const FS_GNSS_Int_t *FS_GNSS_GetInt(void);
 void FS_GNSS_IntReady_SetCallback(void (*callback)(void));
+
+// Replay (replay.h): while a session runs on a replay, the receiver keeps running but what it
+// gives is dropped, and these give the values of the files instead
+void FS_GNSS_Replay_Data(const FS_GNSS_Data_t *data);
+void FS_GNSS_Replay_Time(const FS_GNSS_Time_t *time);
+// The UTC of the last solution of the real receiver with a date and a time it has fully
+// resolved, received during the replay; false if there is none
+bool FS_GNSS_GetReceiverTime(FS_GNSS_UtcTime_t *time);
 
 #endif /* GNSS_H_ */

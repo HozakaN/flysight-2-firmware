@@ -46,4 +46,7 @@ void FS_IMU_Read(void);
 const FS_IMU_Data_t *FS_IMU_GetData(void);
 void FS_IMU_DataReady_Callback(void);
 
+// Replay (replay.h): a value of the files, given as if this sensor had measured it
+void FS_IMU_Replay(const FS_IMU_Data_t *data);
+
 #endif /* IMU_H_ */

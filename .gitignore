@@ -24,6 +24,7 @@ Deploy/Firmware_To_Deploy/*
 Tests/*.exe
 Tests/test_time
 Tests/test_config
+Tests/test_replay
 Tests/*.dSYM/
 
 # python virtual environments

@@ -35,6 +35,7 @@
 #include "imu.h"
 #include "log.h"
 #include "mag.h"
+#include "replay.h"
 #include "resource_manager.h"
 #include "sensor.h"
 #include "sensor_time.h"
@@ -111,6 +112,9 @@ static void FS_ActiveMode_Start(bool read_config)
 				HW_TS_CountUsed() - 2, CFG_HW_TS_MAX_NBR_CONCURRENT_TIMER);
 		FS_Log_WriteEvent("----------");
 	}
+
+	/* Replay a track folder of the card, if there is one, instead of the sensors */
+	FS_Replay_Start();
 
 	if (FS_Config_Get()->enable_audio)
 	{
@@ -237,6 +241,9 @@ void FS_ActiveMode_DeInit(void)
 
 	/* Disable controller */
 	FS_ActiveControl_DeInit();
+
+	/* End the replay, if the session ran on one */
+	FS_Replay_Stop();
 
 	if (FS_Config_Get()->enable_imu)
 	{

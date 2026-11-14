@@ -26,6 +26,7 @@
 #include "baro.h"
 #include "config.h"
 #include "log.h"
+#include "replay.h"
 #include "sensor.h"
 #include "sensor_time.h"
 
@@ -53,6 +54,7 @@ typedef enum {
 
 static uint8_t dataBuf[5];
 static FS_Baro_Data_t baroData;
+static FS_Baro_Data_t replayData;
 
 typedef enum {
     BARO_STATE_UNINITIALIZED = 0,
@@ -199,7 +201,11 @@ static void FS_Baro_Read_Callback(HAL_StatusTypeDef result)
 		baroData.pressure = (((int32_t) temp) * (625 / 2)) / (256 / 2);
 		baroData.temperature = (int16_t) ((dataBuf[4] << 8) | dataBuf[3]);
 
-		FS_Baro_DataReady_Callback();
+		// During a replay, the barometer keeps running and its values are dropped
+		if (!FS_Replay_IsActive())
+		{
+			FS_Baro_DataReady_Callback();
+		}
 	}
 	else
 	{
@@ -234,7 +240,13 @@ void FS_Baro_Read(void)
 
 const FS_Baro_Data_t *FS_Baro_GetData(void)
 {
-	return &baroData;
+	return FS_Replay_IsActive() ? &replayData : &baroData;
+}
+
+void FS_Baro_Replay(const FS_Baro_Data_t *data)
+{
+	replayData = *data;
+	FS_Baro_DataReady_Callback();
 }
 
 __weak void FS_Baro_DataReady_Callback(void)

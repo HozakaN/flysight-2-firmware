@@ -26,6 +26,7 @@
 #include "config.h"
 #include "hum.h"
 #include "log.h"
+#include "replay.h"
 #include "sensor.h"
 #include "sensor_time.h"
 #include "sht4x.h"
@@ -226,7 +227,11 @@ static void FS_SHT4X_Read_Callback(HAL_StatusTypeDef result)
 			val = (int16_t) ((buf[3] << 8) | buf[4]);
 			humData->humidity = -60 + (int32_t) 1250 * val / 0xffff;
 
-			FS_Hum_DataReady_Callback();
+			// During a replay, the sensor keeps running and its values are dropped
+			if (!FS_Replay_IsActive())
+			{
+				FS_Hum_DataReady_Callback();
+			}
 		}
 	}
 	else

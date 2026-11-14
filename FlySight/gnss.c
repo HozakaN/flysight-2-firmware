@@ -26,6 +26,7 @@
 #include "config.h"
 #include "gnss.h"
 #include "log.h"
+#include "replay.h"
 #include "sensor_time.h"
 #include "state.h"
 #include "stm32_seq.h"
@@ -94,6 +95,8 @@
 #define UBX_MSG_PVT         0x01
 #define UBX_MSG_VELNED      0x02
 #define UBX_MSG_ALL         (UBX_MSG_PVT | UBX_MSG_VELNED)
+
+#define UBX_PVT_VALID_TIME  0x07    // validDate, validTime and fullyResolved
 
 #define UBX_CFG_SEC_ECCFGSESSIONID0 0x06, 0x00, 0xf6, 0x50
 #define UBX_CFG_SEC_ECCFGSESSIONID1 0x07, 0x00, 0xf6, 0x50
@@ -395,6 +398,9 @@ static bool validTime;
 static FS_GNSS_Data_t gnssData;
 static FS_GNSS_Time_t gnssTime;
 static FS_GNSS_Int_t  gnssInt;
+
+static FS_GNSS_UtcTime_t receiverTime;
+static bool receiverTimeValid;
 
 static uint8_t timer_id;
 
@@ -710,8 +716,33 @@ static void FS_GNSS_HandleTm2(void)
 	}
 }
 
+static void FS_GNSS_HandleReplayedMessage(void)
+{
+	// The values of the receiver are dropped; only its time is kept, as the current time a
+	// replay can start from when the RTC has none
+	if ((gnssMsgClass == UBX_NAV) && (gnssMsgId == UBX_NAV_PVT) &&
+			((gnssPayload.navPvt.valid & UBX_PVT_VALID_TIME) == UBX_PVT_VALID_TIME))
+	{
+		receiverTime.time = FS_SensorTime_GetTicks();
+		receiverTime.year = gnssPayload.navPvt.year;
+		receiverTime.month = gnssPayload.navPvt.month;
+		receiverTime.day = gnssPayload.navPvt.day;
+		receiverTime.hour = gnssPayload.navPvt.hour;
+		receiverTime.min = gnssPayload.navPvt.min;
+		receiverTime.sec = gnssPayload.navPvt.sec;
+		receiverTime.nano = gnssPayload.navPvt.nano;
+		receiverTimeValid = true;
+	}
+}
+
 static void FS_GNSS_HandleMessage(void)
 {
+	if (FS_Replay_IsActive())
+	{
+		FS_GNSS_HandleReplayedMessage();
+		return;
+	}
+
 	switch (gnssMsgClass)
 	{
 	case UBX_NAV:
@@ -865,6 +896,7 @@ void FS_GNSS_Init(void)
 	gnssTimeOfWeek = 0;
 	gnssMsgReceived = 0;
 	validTime = false;
+	receiverTimeValid = false;
 
 	updateCount = 0;
 	updateTotalTime = 0;
@@ -1020,7 +1052,8 @@ static void FS_GNSS_Update(void)
 	{
 		while (writeIndex / GNSS_RAW_BUF_LEN != gnssRawIndex)
 		{
-			if (raw_ready_callback)
+			// What the receiver gives during a replay is not logged
+			if (raw_ready_callback && !FS_Replay_IsActive())
 			{
 				raw_ready_callback();
 			}
@@ -1042,6 +1075,9 @@ const FS_GNSS_Data_t *FS_GNSS_GetData(void)
 
 void FS_GNSS_Timepulse(void)
 {
+	// During a replay, the time pulses are those of the files (FS_GNSS_Replay_Time)
+	if (FS_Replay_IsActive()) return;
+
 	gnssTime.time = FS_SensorTime_GetTicks();
 
 	if (time_ready_callback)
@@ -1065,6 +1101,34 @@ const FS_GNSS_Raw_t *FS_GNSS_GetRaw(void)
 const FS_GNSS_Int_t *FS_GNSS_GetInt(void)
 {
 	return &gnssInt;
+}
+
+void FS_GNSS_Replay_Data(const FS_GNSS_Data_t *data)
+{
+	gnssData = *data;
+
+	if (data_ready_callback)
+	{
+		data_ready_callback();
+	}
+}
+
+void FS_GNSS_Replay_Time(const FS_GNSS_Time_t *time)
+{
+	gnssTime = *time;
+
+	if (time_ready_callback)
+	{
+		time_ready_callback(true);
+	}
+}
+
+bool FS_GNSS_GetReceiverTime(FS_GNSS_UtcTime_t *time)
+{
+	if (!receiverTimeValid) return false;
+
+	*time = receiverTime;
+	return true;
 }
 
 void FS_GNSS_DataReady_SetCallback(void (*callback)(void))

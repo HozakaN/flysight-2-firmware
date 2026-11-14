@@ -28,6 +28,7 @@
 #include "config.h"
 #include "log.h"
 #include "mag.h"
+#include "replay.h"
 #include "sensor_time.h"
 #include "sensor.h"
 
@@ -50,6 +51,7 @@ typedef enum {
 static uint8_t dataBuf[8];
 static bool magDataGood;
 static FS_Mag_Data_t magData;
+static FS_Mag_Data_t replayData;
 
 typedef enum {
     MAG_STATE_UNINITIALIZED = 0,
@@ -204,7 +206,11 @@ static void FS_Mag_Read_Callback_2(HAL_StatusTypeDef result)
 	{
 		magData.temperature = (((int16_t) ((dataBuf[1] << 8) | dataBuf[0])) * (int32_t) 10) / 8 + 250;
 
-		FS_Mag_DataReady_Callback();
+		// During a replay, the magnetometer keeps running and its values are dropped
+		if (!FS_Replay_IsActive())
+		{
+			FS_Mag_DataReady_Callback();
+		}
 	}
 	else
 	{
@@ -248,7 +254,13 @@ void FS_Mag_Read(void)
 
 const FS_Mag_Data_t *FS_Mag_GetData(void)
 {
-	return &magData;
+	return FS_Replay_IsActive() ? &replayData : &magData;
+}
+
+void FS_Mag_Replay(const FS_Mag_Data_t *data)
+{
+	replayData = *data;
+	FS_Mag_DataReady_Callback();
 }
 
 __weak void FS_Mag_DataReady_Callback(void)

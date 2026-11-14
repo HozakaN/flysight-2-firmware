@@ -38,4 +38,7 @@ void FS_Hum_Read(void);
 const FS_Hum_Data_t *FS_Hum_GetData(void);
 void FS_Hum_DataReady_Callback(void);
 
+// Replay (replay.h): a value of the files, given as if this sensor had measured it
+void FS_Hum_Replay(const FS_Hum_Data_t *data);
+
 #endif /* HUM_H_ */

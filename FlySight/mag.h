@@ -40,4 +40,7 @@ void FS_Mag_Read(void);
 const FS_Mag_Data_t *FS_Mag_GetData(void);
 void FS_Mag_DataReady_Callback(void);
 
+// Replay (replay.h): a value of the files, given as if this sensor had measured it
+void FS_Mag_Replay(const FS_Mag_Data_t *data);
+
 #endif /* MAG_H_ */
