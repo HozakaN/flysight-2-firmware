@@ -163,10 +163,13 @@ changes the mode, the new `DS_Mode`. Unlike the tools above it needs no ST-Link,
 ```bash
 python app_mode.py mode                                  # read DS_Mode
 python app_mode.py on set "Rate 100" "Enable_Audio 0" arm  # one link: enter, settings, arm
+python app_mode.py --id phone-1 on arm                   # arm, saying who arms
+python app_mode.py history                               # the last arms: number, state, id
 python app_mode.py set "Rate 50" get Rate               # armed or not; applied at the next arm
 python app_mode.py params                                # every setting, as lines of config.txt
 python app_mode.py disarm off                            # later, from another link
 python app_mode.py run --arm-for 30 "Rate 100"           # on, settings, arm, 30 s, disarm, off
+python app_mode.py run --id phone-1 "Rate 100"           # the same, arming as phone-1
 python app_mode.py raw 01                                # any DS_Control_Point command, in hex
 ```
 
@@ -176,6 +179,19 @@ armed one goes on. While it waits armed, `run` pings `FT_Packet_In`, since the F
 a link with no write there for 30 s. Exit codes: 0 ok, 1 a command was refused or the mode is
 not the one expected, 2 error.
 
+`--id` gives the id of who arms to every `arm` of the call (printable ASCII, up to 19 bytes), and
+`history` prints the last arms the FlySight keeps, newest first (`Docs/ble.md`, "Who armed"):
+
+```
+history: SUCCESS
+      2 ARMED    'quest'
+      1 DISARMED 'phone-1'
+```
+
+`history` works in any mode, so it can be read after the button ended an armed APP mode. A
+firmware without arm ids answers an `arm` with an id `INVALID_PARAMETER`, and `history`
+`CMD_NOT_SUPPORTED`.
+
 ## Tests
 
 The tools' own tests need no hardware:
@@ -184,9 +200,9 @@ The tools' own tests need no hardware:
 python -m unittest test_vbus test_ble_trace test_app_mode
 ```
 
-`test_app_mode` also reads the opcodes, the modes, the UUIDs and the size of a response in
-the firmware sources,
-so it fails when the firmware and the tool no longer agree.
+`test_app_mode` also reads the opcodes, the modes, the UUIDs, the size of a response and the
+format of the history of the arms in the firmware sources, so it fails when the firmware and the
+tool no longer agree; it decodes the same history bytes `Tests/test_app_arm.c` encodes.
 
 `test_ble_trace` instruments a copy of the real sources, so it fails when a change in
 `app_ble.c` breaks one of the places the trace hooks into.

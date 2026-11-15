@@ -13,14 +13,18 @@ Usage:
     python app_mode.py get Rate Alarm_Elev           # the lines of these settings
     python app_mode.py params                        # the lines of every setting
     python app_mode.py arm                           # APP -> APP_ARMED
+    python app_mode.py arm --id phone-1              # the same, saying who arms
+    python app_mode.py history                       # the last arms: who, and how each stands
     python app_mode.py disarm                        # APP_ARMED -> APP
     python app_mode.py off                           # APP -> SLEEP
     python app_mode.py run --arm-for 10 "Rate 100"   # the whole cycle, in one link
+    python app_mode.py run --id phone-1 "Rate 100"   # the same, saying who arms
     python app_mode.py raw 01                        # any DS_Control_Point command, in hex
 
 A command sent alone opens a link and closes it after: closing the link of a disarmed APP mode
 ends it. Use `run`, or several commands in one call (`on set "Rate 100" arm`) to keep one link.
-Settings are applied at `arm`; one given while armed waits for the next `arm`.
+Settings are applied at `arm`; one given while armed waits for the next `arm`. `--id` gives the id of
+who arms to every `arm` of the call; a firmware without arm ids refuses it (INVALID_PARAMETER).
 
 Requires bleak (pip install bleak). Exit codes: 0 ok, 1 refused or unexpected, 2 error.
 """
@@ -36,6 +40,8 @@ MANUFACTURER_ID = 0x09DB  # Bionic Avionics Inc.
 
 CP_RESPONSE_ID = 0xF0
 SETTING_MAX_LEN = 19
+# The id of who arms: printable ASCII, up to 19 bytes, no terminator
+ARM_ID_MAX_LEN = 19
 # The data a response carries: a reading of settings is cut into full responses, and ends with
 # one that is not full (empty if need be)
 RESPONSE_DATA_MAX = 17
@@ -52,7 +58,17 @@ OPCODES = {
     "off": 0x24,
     "get": 0x25,
     "params": 0x26,
+    "history": 0x27,
 }
+
+# How an arm of the history stands or ended; only the newest can be ARMED, and then it runs now
+ARM_STATES = {
+    0x01: "ARMED",
+    0x02: "DISARMED",
+    0x03: "BUTTON",
+}
+# An arm of the history: [number, uint16 LE] [state] [id length] [id]
+ARM_ENTRY_HEADER_LEN = 4
 
 # The DS_Mode each command leads to
 NEXT_MODE = {"on": 0x06, "arm": 0x07, "disarm": 0x06, "off": 0x00}
@@ -91,6 +107,37 @@ def encode_setting(line):
     return bytes([OPCODES["set"]]) + data
 
 
+def encode_arm(arm_id=None):
+    """DS_CMD_APP_ARM, with the id of who arms when there is one."""
+    if not arm_id:
+        return bytes([OPCODES["arm"]])
+    data = arm_id.encode("ascii")
+    if len(data) > ARM_ID_MAX_LEN or any(not 0x20 <= b <= 0x7E for b in data):
+        raise ValueError(f"an arm id is 1 to {ARM_ID_MAX_LEN} printable ASCII characters: {arm_id!r}")
+    return bytes([OPCODES["arm"]]) + data
+
+
+def decode_history(data):
+    """The arms of a reading of the history, newest first: (number, state, id) each."""
+    arms = []
+    i = 0
+    while i < len(data):
+        if i + ARM_ENTRY_HEADER_LEN > len(data):
+            raise ValueError(f"an arm cut short: {data[i:].hex()}")
+        number = data[i] | data[i + 1] << 8
+        state, length = data[i + 2], data[i + 3]
+        i += ARM_ENTRY_HEADER_LEN
+        if i + length > len(data):
+            raise ValueError(f"an arm id cut short: {data[i - ARM_ENTRY_HEADER_LEN:].hex()}")
+        arms.append((number, state, bytes(data[i:i + length]).decode("ascii", "replace")))
+        i += length
+    return arms
+
+
+def arm_state_name(value):
+    return ARM_STATES.get(value, f"0x{value:02x}")
+
+
 def decode_response(data):
     """(opcode, status, optional data) of a DS_Control_Point indication."""
     if len(data) < 3 or data[0] != CP_RESPONSE_ID:
@@ -119,7 +166,7 @@ def status_name(value):
     return STATUSES.get(value, f"0x{value:02x}")
 
 
-COMMANDS = ("on", "set", "get", "params", "arm", "disarm", "off", "mode", "raw")
+COMMANDS = ("on", "set", "get", "params", "history", "arm", "disarm", "off", "mode", "raw")
 
 
 def parse_steps(words):
@@ -128,7 +175,7 @@ def parse_steps(words):
     i = 0
     while i < len(words):
         word = words[i]
-        if word in ("on", "arm", "disarm", "off", "mode", "params"):
+        if word in ("on", "arm", "disarm", "off", "mode", "params", "history"):
             steps.append((word, None))
             i += 1
         elif word in ("set", "get"):
@@ -180,13 +227,13 @@ class FlySight:
                 return status, data
 
     async def reading(self, payload):
-        """The text of a reading of settings: the data of its responses, up to one that is not full."""
+        """The data of a reading (settings, history): that of its responses, up to one that is not full."""
         status, data = await self.command(payload)
-        text = data
+        whole = data
         while status == 0x01 and not reading_ends(data):
             status, data = await self.response(payload[0])
-            text += data
-        return status, text.decode("ascii", "replace")
+            whole += data
+        return status, whole
 
     def forget_modes(self):
         while not self.modes.empty():
@@ -204,11 +251,21 @@ class FlySight:
             await asyncio.sleep(min(PING_INTERVAL, left))
 
 
-async def run_steps(fs, steps):
+async def run_steps(fs, steps, arm_id=None):
     ok = True
     for name, arg in steps:
         if name == "mode":
             print(f"DS_Mode {mode_name(await fs.read_mode())}")
+            continue
+
+        if name == "history":
+            status, data = await fs.reading(bytes([OPCODES["history"]]))
+            print(f"history: {status_name(status)}")
+            if status != 0x01:
+                ok = False
+                break
+            for number, state, who in decode_history(data):
+                print(f"  {number:5d} {arm_state_name(state):8s} {who!r}")
             continue
 
         if name in ("get", "params"):
@@ -216,9 +273,9 @@ async def run_steps(fs, steps):
                 payload, label = encode_name(arg), f"get {arg}"
             else:
                 payload, label = bytes([OPCODES["params"]]), "params"
-            status, text = await fs.reading(payload)
+            status, data = await fs.reading(payload)
             print(f"{label}: {status_name(status)}")
-            for line in text.splitlines():
+            for line in data.decode("ascii", "replace").splitlines():
                 print(f"  {line}")
             if status != 0x01:
                 ok = False
@@ -229,6 +286,8 @@ async def run_steps(fs, steps):
             payload, label = encode_setting(arg), f"set {arg!r}"
         elif name == "raw":
             payload, label = arg, f"raw {arg.hex()}"
+        elif name == "arm" and arm_id:
+            payload, label = encode_arm(arm_id), f"arm {arm_id!r}"
         else:
             payload, label = bytes([OPCODES[name]]), name
 
@@ -277,12 +336,12 @@ async def session(args, steps, armed_for=None, tail=()):
     async with BleakClient(device) as client:
         fs = FlySight(client)
         await fs.start()
-        if not await run_steps(fs, steps):
+        if not await run_steps(fs, steps, args.id):
             return 1
         if armed_for is not None:
             print(f"armed for {armed_for:g} s")
             await fs.wait(armed_for)
-        return 0 if await run_steps(fs, tail) else 1
+        return 0 if await run_steps(fs, tail, args.id) else 1
 
 
 def parse_arguments(argv=None):
@@ -291,8 +350,9 @@ def parse_arguments(argv=None):
     parser.add_argument("--name", help="only a FlySight whose name starts with this")
     parser.add_argument("--scan", type=float, default=10.0, help="seconds to look for it (default 10)")
     parser.add_argument("--arm-for", type=float, help="with run: seconds to stay armed (default 5)")
-    parser.add_argument("words", nargs="+", help="commands: mode, on, set SETTING..., get NAME..., params, arm, disarm, off, "
-                                                 "raw HEX, run SETTING...")
+    parser.add_argument("--id", help="the id of who arms, given to every arm (printable ASCII, up to 19)")
+    parser.add_argument("words", nargs="+", help="commands: mode, on, set SETTING..., get NAME..., params, history, arm, "
+                                                 "disarm, off, raw HEX, run SETTING...")
     # Intermixed: the settings of `run --arm-for 10 "Rate 100"` come after an option
     return parser.parse_intermixed_args(argv)
 
@@ -301,6 +361,8 @@ def main():
     args = parse_arguments()
 
     try:
+        if args.id is not None:
+            encode_arm(args.id)
         if args.words[0] == "run":
             steps = [("on", None)] + [("set", w) for w in args.words[1:]] + [("arm", None)]
             armed_for = 5.0 if args.arm_for is None else args.arm_for
