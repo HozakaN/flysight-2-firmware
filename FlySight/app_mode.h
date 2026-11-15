@@ -25,6 +25,7 @@
 #define APP_MODE_H_
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "config.h"
 
@@ -44,8 +45,12 @@ void FS_AppMode_Init(void);
 /* Leaves APP mode, armed or not */
 void FS_AppMode_DeInit(void);
 
-/* Applies the settings given until now, and starts active mode with them */
+/* Applies the settings given until now, and starts active mode with them; the arm goes in the
+ * history of the arms (app_arm_history.h) with the id given by FS_AppMode_SetArmId */
 void FS_AppMode_Arm(void);
+/* The id of who arms next, checked with FS_AppArmHistory_IsValidId: given when DS_CMD_APP_ARM is
+ * accepted, used by the FS_AppMode_Arm that follows, empty for an arm that gives none */
+void FS_AppMode_SetArmId(const char *id, uint8_t len);
 /* Stops active mode */
 void FS_AppMode_Disarm(void);
 

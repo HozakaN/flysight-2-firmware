@@ -353,11 +353,12 @@ Provides information about the device's current operational state and allows for
                 | `0x14` | `DS_CMD_REQUEST_PAIRING`| (none)                                   | SLEEP                  | (none) |
                 | `0x20` | `DS_CMD_REQUEST_APP_MODE_ON` | (none)                                    | SLEEP                  | (none) |
                 | `0x21` | `DS_CMD_APP_SET_PARAM` | one line of `config.txt`, ASCII, 1 to 19 bytes, no terminator | APP, APP_ARMED | (none) |
-                | `0x22` | `DS_CMD_APP_ARM`       | (none)                                    | APP                    | (none) |
+                | `0x22` | `DS_CMD_APP_ARM`       | (none), or the id of who arms, printable ASCII, 1 to 19 bytes, no terminator | APP | (none) |
                 | `0x23` | `DS_CMD_APP_DISARM`    | (none)                                    | APP_ARMED              | (none) |
                 | `0x24` | `DS_CMD_REQUEST_APP_MODE_OFF` | (none)                                    | APP                    | (none) |
                 | `0x25` | `DS_CMD_APP_GET_PARAM` | name of a setting, ASCII, 1 to 19 bytes, no terminator | APP, APP_ARMED | its lines, in one or more responses |
                 | `0x26` | `DS_CMD_APP_GET_PARAMS`| (none)                                    | APP, APP_ARMED         | the lines of every setting, in several responses |
+                | `0x27` | `DS_CMD_APP_GET_ARM_HISTORY` | (none)                              | any mode               | the last arms, newest first, in one or more responses |
 
             *   USB mode is not requestable over BLE. USB entry/exit remains controlled by VBUS and the USB host.
             *   APP mode is left explicitly: in APP and APP_ARMED, `0x02`, `0x04` and `0x10` to `0x14` are answered `CP_STATUS_OPERATION_NOT_PERMITTED`. An application sends `DS_CMD_REQUEST_APP_MODE_OFF` first (after `DS_CMD_APP_DISARM` when armed).
@@ -368,7 +369,7 @@ Provides information about the device's current operational state and allows for
             *   `0x02` (`CP_STATUS_CMD_NOT_SUPPORTED`): unknown opcode.
             *   `0x03` (`CP_STATUS_INVALID_PARAMETER`): a payload where none is expected, or a setting that is refused (see [APP Mode](#app-mode)).
             *   `0x05` (`CP_STATUS_OPERATION_NOT_PERMITTED`): the request is not allowed from the current mode or by policy, including all reset/install/mode requests while USB mode or APP mode is active.
-            *   `0x06` (`CP_STATUS_BUSY`): another reset/install/mode request or APP mode command is still being carried out, the responses of a reading of settings are still going out, or a file transfer is using the microSD card. Try again.
+            *   `0x06` (`CP_STATUS_BUSY`): another reset/install/mode request or APP mode command is still being carried out, the responses of a reading of settings or of the history of the arms are still going out, or a file transfer is using the microSD card. Try again.
 
 #### APP Mode
 
@@ -383,11 +384,12 @@ SLEEP --REQUEST_APP_MODE_ON--> APP --APP_ARM--> APP_ARMED
 APP --REQUEST_APP_MODE_OFF--> SLEEP
 
 APP_SET_PARAM, APP_GET_PARAM, APP_GET_PARAMS: in APP and APP_ARMED
+APP_GET_ARM_HISTORY: in any mode
 ```
 
 1.  `DS_CMD_REQUEST_APP_MODE_ON` (from SLEEP). The FlySight enters APP mode with the initial configuration of the firmware: `DS_Mode` becomes `0x06` and the LED pulses orange.
 2.  `DS_CMD_APP_SET_PARAM`, once per setting. The settings are applied at the next `APP_ARM`.
-3.  `DS_CMD_APP_ARM`. The FlySight applies the settings given until then and starts Active mode with them (new session, logging, audio, real-time data): `DS_Mode` becomes `0x07`.
+3.  `DS_CMD_APP_ARM`, with the id of the application if it gives one (see [Who armed](#who-armed)). The FlySight applies the settings given until then and starts Active mode with them (new session, logging, audio, real-time data): `DS_Mode` becomes `0x07`.
 4.  Armed, settings can still be given: they wait for the next `APP_ARM` and do not change the running session.
 5.  `DS_CMD_APP_DISARM`. Active mode stops, the session is closed, and `DS_Mode` is `0x06` again. The next `APP_ARM` starts a new session with every setting given so far.
 6.  `DS_CMD_REQUEST_APP_MODE_OFF` (disarmed only). APP mode ends, the configuration of the files is back, and `DS_Mode` becomes `0x00`.
@@ -410,7 +412,57 @@ APP_SET_PARAM, APP_GET_PARAM, APP_GET_PARAMS: in APP and APP_ARMED
 
 **The button.** Disarmed, a press ends APP mode. Armed, holding it ends APP mode, as it ends Active mode.
 
-**The log.** When APP mode is armed and logging is enabled, the event file of the session lists the configuration it runs with, one `APP setting: Rate 100` line per setting, as `DS_CMD_APP_GET_PARAMS` gives them.
+**The log.** When APP mode is armed and logging is enabled, the event file of the session lists the number of the arm (`APP arm: 3`, as in the [history](#who-armed)), who armed it (`APP armed by: phone-1`; no line for an arm without an id), and the configuration it runs with, one `APP setting: Rate 100` line per setting, as `DS_CMD_APP_GET_PARAMS` gives them.
+
+##### Who armed
+
+Armed, the FlySight goes on through a lost link, and several applications can drive it: one that (re)connects and finds `DS_Mode` = `APP_ARMED` needs to know whether the jump running is its own. So `DS_CMD_APP_ARM` takes an id of who arms, and the FlySight keeps a history of the last arms, which any application can read.
+
+**The id.** The payload of `DS_CMD_APP_ARM` is the id, chosen by the application: printable ASCII (`0x20` to `0x7E`), 1 to 19 bytes, no terminator (`22 70 68 6F 6E 65 2D 31` arms as `phone-1`). The FlySight does not interpret it; an application that wants to recognise its own jump puts in it what it needs (its name, a number of its own for the jump). Without a payload, the arm has an empty id, and `DS_CMD_APP_ARM` behaves as before the ids existed. An id that is longer than 19 bytes, or holds a byte outside `0x20` to `0x7E`, is answered `CP_STATUS_INVALID_PARAMETER`, and nothing is armed.
+
+**The history.** The FlySight keeps the last 8 arms, in RAM. Each arm has:
+
+*   a **number**: the arms counted since the FlySight started, 1 for the first one (a `uint16`, which wraps to 0 after 65535). A number that is smaller than the one an application saw before means the FlySight has restarted since, and the history it saw is gone.
+*   a **state**, how it stands or how it ended:
+
+    | Value | State      | Meaning |
+    | :---- | :--------- | :------ |
+    | `0x01`| `ARMED`    | The arm that runs now. Only the newest arm can be `ARMED`, and it is exactly when `DS_Mode` is `APP_ARMED`. |
+    | `0x02`| `DISARMED` | Ended by `DS_CMD_APP_DISARM`, from whichever application sent it. |
+    | `0x03`| `BUTTON`   | Ended by the button, held as in Active mode: APP mode ended with it, and `DS_Mode` went to `SLEEP`. |
+
+    An application should treat any other value as an arm that has ended in a way it does not know.
+*   the **id** given with `DS_CMD_APP_ARM`, empty if there was none.
+
+What changes the history, and what does not:
+
+| Event | The history |
+| :---- | :---------- |
+| `DS_CMD_APP_ARM` accepted | A new arm, `ARMED`, is added in front once the mode has changed (`DS_Mode` = `APP_ARMED`). When 8 arms are kept, the oldest is forgotten. |
+| `DS_CMD_APP_DISARM` | The arm that runs becomes `DISARMED`. |
+| The button held while armed | The arm that runs becomes `BUTTON`. |
+| A lost link | Nothing: the arm goes on, and stays `ARMED`. |
+| `DS_CMD_REQUEST_APP_MODE_OFF`, a lost link or a press while disarmed | Nothing: APP mode ends, the history stays, and can be read in `SLEEP`. |
+| A reset, the 10-second hold of the button, a firmware install, a power off or an empty battery | The history is cleared: it is in RAM only, and the next arm is number 1 again. An arm that was running when it happened is not recorded as ended; it is no longer there. |
+
+The history is not written to the microSD card nor to flash: arming opens no file for it and wears nothing. The event file of each session says who armed it (see *The log* above), and outlives a reset.
+
+**Reading the history.** `DS_CMD_APP_GET_ARM_HISTORY` (`0x27`, no payload) is accepted in any mode, so that an application that has just (re)connected can read it whatever it finds: `APP_ARMED`, `APP`, or `SLEEP` after the button ended its jump.
+
+*   The data is the arms, newest first, one after the other, each `[number, uint16 LE] [state, uint8] [id length, uint8, 0 to 19] [id, ASCII]`: 4 to 23 bytes, 184 bytes at most for 8 arms. An empty history is no data at all.
+*   It is cut into responses as a reading of settings is: all with the opcode `0x27` and `CP_STATUS_SUCCESS`, every response but the last carrying 17 bytes, and the last fewer, none if need be (one empty response for an empty history). An arm can straddle two responses: an application puts the data of the responses together until one carries fewer than 17 bytes, then reads the arms.
+*   The history is taken as it is when the request is received: a change while the responses go out shows in the next reading.
+*   `CP_STATUS_BUSY`: while the responses of another reading (of settings or of the history) are going out, while an `APP_ARM` or `APP_DISARM` accepted has not changed the mode yet, or while there is no room to send the first response. A setting given or read during a reading of the history is answered `CP_STATUS_BUSY` too. A payload is answered `CP_STATUS_INVALID_PARAMETER`.
+*   Indications must be enabled on `DS_Control_Point`: without them the request is accepted and nothing is sent.
+
+**After a reconnection**, an application reads `DS_Mode` and the history, and finds its own id (or not):
+
+*   newest arm `ARMED` with its id: its own jump runs; it goes on with it (`APP_SET_PARAM` waits for the next arm, `APP_DISARM` ends it).
+*   newest arm `ARMED` with another id: the jump of another application runs; leave it alone.
+*   its arm `DISARMED` or `BUTTON`: its jump has ended, and how.
+*   its arm missing, with numbers lower than the one it was given (`APP arm: n` in the log, or the number it read right after arming): the FlySight has restarted, and its jump ended there.
+
+**Compatibility.** A firmware without arm ids answers `DS_CMD_APP_ARM` with a payload `CP_STATUS_INVALID_PARAMETER` and arms nothing, and answers `DS_CMD_APP_GET_ARM_HISTORY` `CP_STATUS_CMD_NOT_SUPPORTED`: an application that gets either sends `DS_CMD_APP_ARM` again without a payload, and knows it cannot tell who armed. An application that does not know the ids sends `DS_CMD_APP_ARM` without a payload, as before; its arms are in the history with an empty id.
 
 **Example** (the responses are `[0xF0] [opcode] [0x01]`, with their data when there is some):
 
@@ -420,9 +472,11 @@ APP_SET_PARAM, APP_GET_PARAM, APP_GET_PARAMS: in APP and APP_ARMED
 | `21 52 61 74 65 20 31 30 30` (`Rate 100`) | |
 | `21 45 6E 61 62 6C 65 5F 41 75 64 69 6F 20 30` (`Enable_Audio 0`) | |
 | `25 52 61 74 65` (`Rate`)   | response data `52 61 74 65 20 31 30 30 0A` (`Rate 100\n`) |
-| `22`                        | `DS_Mode` = `07` |
+| `22 70 68 6F 6E 65 2D 31` (`phone-1`) | `DS_Mode` = `07` |
+| `27`                        | response data `01 00 01 07 70 68 6F 6E 65 2D 31` (arm 1, `ARMED`, `phone-1`) |
 | `23`                        | `DS_Mode` = `06` |
 | `24`                        | `DS_Mode` = `00` |
+| `27`                        | response data `01 00 02 07 70 68 6F 6E 65 2D 31` (arm 1, `DISARMED`, `phone-1`) |
 
 ### 5. Standard BLE Services
 

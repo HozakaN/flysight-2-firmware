@@ -26,6 +26,7 @@
 #include <stdbool.h>
 
 #include "main.h"       // For NVIC_SystemReset and APP_DBG_MSG
+#include "app_arm_history.h"
 #include "app_mode.h"
 #include "device_state.h"
 #include "control_point_protocol.h"
@@ -75,13 +76,17 @@ typedef struct
 // Settings are applied at ARM: one given while armed waits for the next ARM.
 #define DS_CMD_REQUEST_APP_MODE_ON  0x20 // Payload: (none). From SLEEP only
 #define DS_CMD_APP_SET_PARAM   0x21 // Payload: [line of config.txt, ASCII, 1 to 19 bytes]. In APP mode
-#define DS_CMD_APP_ARM         0x22 // Payload: (none). In APP mode, disarmed
+#define DS_CMD_APP_ARM         0x22 // Payload: (none), or [id of who arms, printable ASCII, 1 to 19 bytes].
+                                    // In APP mode, disarmed
 #define DS_CMD_APP_DISARM      0x23 // Payload: (none). In APP mode, armed
 #define DS_CMD_REQUEST_APP_MODE_OFF 0x24 // Payload: (none). In APP mode, disarmed
 #define DS_CMD_APP_GET_PARAM   0x25 // Payload: [name of a setting, ASCII, 1 to 19 bytes]. In APP mode
                                     // Response Data: its lines ("Rate 200\n"), in one or more responses
 #define DS_CMD_APP_GET_PARAMS  0x26 // Payload: (none). In APP mode
                                     // Response Data: the lines of every setting, in one or more responses
+#define DS_CMD_APP_GET_ARM_HISTORY 0x27 // Payload: (none). In any mode
+                                    // Response Data: the last arms, newest first (app_arm_history.h),
+                                    // in one or more responses
 
 // A write carries 20 bytes at most: the opcode, and 19 for a setting
 #define SETTING_MAX_LEN        19
@@ -112,15 +117,20 @@ static void send_response(uint8_t received_cmd_opcode, uint8_t status,
                           const uint8_t *response_data,
                           uint8_t response_data_len,
                           BLE_TX_Queue_callback_t callback);
-// A reading of settings goes out as lines of text cut into as many responses as it takes: every
-// response but the last is full, and the last is shorter, empty if need be.
+// A reading (of settings, or of the history of the arms) goes out cut into as many responses as
+// it takes: every response but the last is full, and the last is shorter, empty if need be.
+#define READING_DATA_MAX ((FS_APP_ARM_HISTORY_MAX_BYTES > FS_CONFIG_LINE_MAX_LEN + 2) ? \
+                          FS_APP_ARM_HISTORY_MAX_BYTES : (FS_CONFIG_LINE_MAX_LEN + 2))
+
 static struct {
     bool     active;
     uint8_t  opcode;
     char     name[SETTING_MAX_LEN + 1];         // The setting read, empty for all of them
     uint16_t index;                             // The next line of FS_Config_GetParam()
-    char     line[FS_CONFIG_LINE_MAX_LEN + 2];  // The line going out, with its '\n'
-    uint8_t  offset;                            // What of it is out
+    uint8_t  data[READING_DATA_MAX];            // What goes out: a line with its '\n', or the
+                                                // whole history, taken when it is asked for
+    uint16_t len;
+    uint16_t offset;                            // What of it is out
 } reading;
 
 void DeviceState_Init(void) {
@@ -141,6 +151,25 @@ static uint8_t app_request_status(FS_Mode_Event_t event, uint8_t params_len) {
         default:
             return CP_STATUS_OPERATION_NOT_PERMITTED;
     }
+}
+
+// DS_CMD_APP_ARM: an arm with the id of who arms in [params], none if it is empty
+static uint8_t app_arm_status(const uint8_t *params, uint8_t params_len) {
+    uint8_t status;
+
+    // A firmware without ids answers CP_STATUS_INVALID_PARAMETER to an id: an application falls
+    // back to an arm without one
+    if (!FS_AppArmHistory_IsValidId(params, params_len)) {
+        return CP_STATUS_INVALID_PARAMETER;
+    }
+
+    status = app_request_status(FS_MODE_EVENT_APP_ARM, 0);
+
+    // Accepted: the mode task arms after this write is handled, both being tasks of the sequencer
+    if (status == CP_STATUS_SUCCESS) {
+        FS_AppMode_SetArmId((const char *) params, params_len);
+    }
+    return status;
 }
 
 static uint8_t app_set_param_status(const uint8_t *params, uint8_t params_len) {
@@ -191,18 +220,43 @@ static uint8_t app_get_status(uint8_t opcode, const uint8_t *params, uint8_t par
 
     reading.opcode = opcode;
     reading.index = 0;
-    reading.line[0] = '\0';
+    reading.len = 0;
     reading.offset = 0;
     return CP_STATUS_SUCCESS;
 }
 
-// Puts the next line of the reading in reading.line, false after the last one
+// Gets a reading of the history of the arms ready: in any mode, the history being in RAM
+static uint8_t app_get_arm_history_status(uint8_t params_len) {
+    if (params_len != 0) {
+        return CP_STATUS_INVALID_PARAMETER;
+    }
+    // One reading at a time, and room to send its first response; and not while an arm or a
+    // disarm accepted waits for the mode task, which is about to change the history
+    if (reading.active || BLE_TX_Queue_GetNextTxPacket() == NULL
+            || (FS_Mode_InApp() && !FS_Mode_AppSettingsOpen())) {
+        return CP_STATUS_BUSY;
+    }
+
+    // The history as it is now: what changes while it goes out waits for the next reading
+    reading.opcode = DS_CMD_APP_GET_ARM_HISTORY;
+    reading.len = FS_AppArmHistory_Encode(reading.data, sizeof(reading.data));
+    reading.offset = 0;
+    return CP_STATUS_SUCCESS;
+}
+
+// Puts the next line of a reading of settings in reading.data, false after the last one
 static bool reading_next_line(void) {
     char line[FS_CONFIG_LINE_MAX_LEN + 1];
 
+    // The history is taken whole at the start
+    if (reading.opcode == DS_CMD_APP_GET_ARM_HISTORY) {
+        return false;
+    }
+
     while (FS_Config_GetParam(reading.index++, line, sizeof(line))) {
         if (reading.name[0] == '\0' || FS_Config_ParamIs(line, reading.name)) {
-            snprintf(reading.line, sizeof(reading.line), "%s\n", line);
+            snprintf((char *) reading.data, sizeof(reading.data), "%s\n", line);
+            reading.len = (uint16_t) strlen((char *) reading.data);
             reading.offset = 0;
             return true;
         }
@@ -216,10 +270,10 @@ static void reading_send(void) {
     uint8_t len = 0;
 
     while (len < MAX_CP_OPTIONAL_RESPONSE_DATA_LEN) {
-        if (reading.line[reading.offset] == '\0' && !reading_next_line()) {
+        if (reading.offset >= reading.len && !reading_next_line()) {
             break;
         }
-        packet[3 + len++] = (uint8_t) reading.line[reading.offset++];
+        packet[3 + len++] = reading.data[reading.offset++];
     }
 
     // A response that is not full is the last one
@@ -350,7 +404,7 @@ void DeviceState_Handle_DS_ControlPointWrite(const uint8_t *payload, uint8_t len
                 break;
 
             case DS_CMD_APP_ARM:
-                status = app_request_status(FS_MODE_EVENT_APP_ARM, params_len);
+                status = app_arm_status(params, params_len);
                 break;
 
             case DS_CMD_APP_DISARM:
@@ -366,14 +420,19 @@ void DeviceState_Handle_DS_ControlPointWrite(const uint8_t *payload, uint8_t len
                 status = app_get_status(received_cmd_opcode, params, params_len);
                 break;
 
+            case DS_CMD_APP_GET_ARM_HISTORY:
+                status = app_get_arm_history_status(params_len);
+                break;
+
             default:
                 status = CP_STATUS_CMD_NOT_SUPPORTED;
                 break;
         }
     }
 
-    // The settings read go out in as many responses as they take
-    if ((received_cmd_opcode == DS_CMD_APP_GET_PARAM || received_cmd_opcode == DS_CMD_APP_GET_PARAMS)
+    // The settings and the history read go out in as many responses as they take
+    if ((received_cmd_opcode == DS_CMD_APP_GET_PARAM || received_cmd_opcode == DS_CMD_APP_GET_PARAMS
+            || received_cmd_opcode == DS_CMD_APP_GET_ARM_HISTORY)
             && status == CP_STATUS_SUCCESS) {
         if (notification_enabled_flag) {
             reading.active = true;
