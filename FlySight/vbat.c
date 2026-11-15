@@ -94,8 +94,17 @@ static void FS_VBAT_Timer(void)
     HAL_ADC_Start_IT(&hadc1);
 }
 
+static void FS_VBAT_Update(void)
+{
+	// Process this data
+	FS_VBAT_ValueReady_Callback();
+}
+
 void FS_VBAT_Init(void)
 {
+	// Initialize update task
+	UTIL_SEQ_RegTask(1<<CFG_TASK_FS_VBAT_UPDATE_ID, UTIL_SEQ_RFU, FS_VBAT_Update);
+
 	// Initialize measurement timer
 	HW_TS_Create(CFG_TIM_PROC_ID_ISR, &vbat_timer_id, hw_ts_Repeated, FS_VBAT_Timer);
 	HW_TS_Start(vbat_timer_id, VBAT_TIMER_TICKS);
@@ -166,8 +175,9 @@ void FS_VBAT_ConversionComplete(void)
 	uint16_t temp = HAL_ADC_GetValue(&hadc1);
 	vbatData.voltage = __ADC_CALC_DATA_VOLTAGE(VDDA_APPLI, temp * 2);
 
-	// Process this data
-	FS_VBAT_ValueReady_Callback();
+	// Call update task: this runs in the ADC interrupt, and the callback
+	// queues a BLE notification, which only task context may do
+	UTIL_SEQ_SetTask(1<<CFG_TASK_FS_VBAT_UPDATE_ID, CFG_SCH_PRIO_1);
 }
 
 const FS_VBAT_Data_t *FS_VBAT_GetData(void)
