@@ -192,6 +192,31 @@ history: SUCCESS
 firmware without arm ids answers an `arm` with an id `INVALID_PARAMETER`, and `history`
 `CMD_NOT_SUPPORTED`.
 
+## USB CLI of fast_usb mode (`check_usb_cli.py`, `flysight_serial.py`)
+
+With `Fast_USB_Mode: 1` in `/flysight.txt`, the FlySight plugged in shows a serial port
+instead of a disk (`Docs/ble.md`, "fast_usb mode"). These scripts talk to it; they need
+`pyserial` (`pip install -r requirements.txt`) and no ST-Link. The port is found by its USB ids
+(16d0:0569), so an ST-Link's own serial port is never taken for it; `--port` picks one.
+
+```bash
+python check_usb_cli.py                                  # every file and device command, checked
+python check_usb_cli.py --reboot --sfb DEBUG_x.sfb --expect-version x
+                                                         # and a restart, and a firmware install
+python read_flysight.py                                  # also read_config.py, temp_list.py, track_latest.py
+python write_config.py config.txt                        # also write_flysight.py FILE, temp_delete.py
+python deploy_firmware.py FILE.sfb                       # upload to /FW/app.sfb
+python enable_msc.py                                     # back to the disk at the next replug
+```
+
+`check_usb_cli.py` works in `/CLITEST`, removed at the end, writes `/config.txt` back as it read
+it, and puts `/FW/APP.SFB` back after an install. An `.sfb` is made by
+`Deploy/deploy_firmware.py`, for the public key of the bootloader of the FlySight.
+
+`flysight_serial.py` holds two clients: `FlySightCLI`, for the text commands with echo on (the
+scripts above), and `FlySightFiles`, for a program: echo off, and `ls`, `get`, `put` and `run`,
+which return what each answer says up to its `OK` or `ERROR` line.
+
 ## Tests
 
 The tools' own tests need no hardware:
