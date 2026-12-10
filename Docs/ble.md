@@ -73,6 +73,7 @@ The FlySight 2's operational mode affects BLE service availability, primarily du
 *   **Config Selection Mode (Orange LED):** Entered via short press then long press from Idle. BLE connection may be possible, but file transfer is unavailable.
 *   **USB Mode (Red/Green LED):** Mass Storage Device mode. BLE connection may be possible, but **File Transfer (File_Transfer service) is UNAVAILABLE** due to USB using the file system.
     *   BLE does not initiate USB attach/detach. Device State reset, firmware-install, and mode-control commands are rejected while USB mode is active.
+    *   In [fast_usb mode](#fast_usb-mode-usb-serial-cli), USB is a serial port instead of a disk: the file system stays with the FlySight, and **File Transfer is available** while plugged in.
 *   **Firmware Update Mode (Orange LED when plugged in):** Bootloader mode. BLE is inactive.
 *   **Pairing Request Mode (Pulsing Green LED):** Temporary mode (30s) entered via double-press from Idle. Allows connection from *any* device to initiate pairing. File transfer might be available after pairing is complete *within* this mode, but it's generally expected the app will proceed after pairing without extensive file ops immediately.
 *   **Start Mode (Orange LED):** Special mode for synchronized start timing. Entered via a ~1s power button press from Idle if `Active_Mode` in `flysight.txt` is set to `1`.
@@ -490,6 +491,48 @@ FlySight 2 also implements standard BLE services:
         *   **Permissions:** Encrypted Read.
         *   **Format:** `uint8` representing the battery level as a percentage (0-100%).
         *   **Usage:** Client applications can read this characteristic to get the current battery level of the FlySight 2. Notifications can be enabled on this characteristic to receive updates once per second.
+
+## fast_usb mode (USB serial CLI)
+
+With `Fast_USB_Mode: 1` in `/flysight.txt`, the FlySight plugged in over USB shows a **serial port** (USB CDC ACM) instead of a disk. With `0`, the default, it is a disk as before. The setting is read when USB mode starts: change it, then unplug and plug the cable again.
+
+**What changes in USB mode:**
+
+*   The microSD card stays with the FlySight. A program on the computer manages the files through the serial port (commands below), and **BLE File Transfer works while plugged in**.
+*   The two share the card one command at a time. A CLI command that finds a BLE transfer under way answers `ERROR: Busy`, and a BLE transfer that comes during a CLI command is NAKed: try again.
+*   The requests of `DS_Control_Point` (mode, reset, firmware install) stay refused in USB mode. The CLI has its own: `reboot` and `install`.
+*   Nothing else runs in USB mode, as before: no GNSS, no logging, no real-time data.
+*   `msc` sets `Fast_USB_Mode: 0` back, for the next time USB is plugged in.
+
+**The port.** USB VID `0x16D0`, PID `0x0569` (as the disk). The serial settings (baud rate, parity) are ignored.
+
+**The protocol.** One command per line, ended by CR, LF or CR LF. Every answer ends with a line that starts with `OK` or `ERROR`, then the prompt `> `. The FlySight echoes what is typed, for a terminal; a program sends `echo off` first. The FlySight takes a USB packet only when it has room for it, so a program writes as fast as it likes: nothing is lost.
+
+| Command | Answer |
+| :------ | :----- |
+| `echo off`, `echo on` | `OK` |
+| `ls [<path>]` | one line per entry, `D <yyyy-mm-dd>T<hh:mm:ss> <name>` or `F <size> <yyyy-mm-dd>T<hh:mm:ss> <name>`, then `OK` (`ls` alone lists `/`) |
+| `get <path>` | `SIZE <n>`, the `n` bytes of the file as they are, then CR LF and `OK`. If the card fails while reading, the `n` bytes are still sent, and the last line is `ERROR: Read failed` |
+| `put <n> <path>` | `READY`; the program then sends the `n` bytes, and the answer is `OK: Written <n> bytes` or `ERROR: Write failed`. The file is created or replaced. The program sends its bytes only after `READY` |
+| `rm <path>` | `OK`, also when nothing had that name. A file, or an empty directory |
+| `rm -r <path>` | `OK`, also when nothing had that name. A file, or a directory and all it holds |
+| `mv <from> <to>` | `OK`; `<to>` must not exist |
+| `mkdir <path>` | `OK`, also when the directory was there |
+| `install` | `OK`, then the FlySight leaves USB mode and restarts into its bootloader, which installs `/FW/APP.SFB` (an `.sfb` of `Deploy/deploy_firmware.py`, put there first with `put`) |
+| `reboot` | `OK`, then the FlySight leaves USB mode and restarts |
+| `version` | `FlySight FW: <version>`, then `OK` |
+| `status` | `Mode: <mode>` and `BLE: <enabled or disabled> (<state>)`, then `OK` |
+| `flysight read`, `config read` | `=== <path> ===`, the text of `/flysight.txt` or `/config.txt`, `=== END ===`, then `OK` |
+| `flysight write`, `config write` | `READY`; the text follows, ended by Ctrl-D (`0x04`); then `OK: Written <n> bytes` |
+| `track latest`, `temp list`, `temp delete` | the files of the latest track, the content of `/temp`, or its removal, as text, then `OK` |
+| `fw upload <n>` | as `put <n> /FW/app.sfb` |
+| `pair start`, `pair stop` | `OK`: BLE pairing mode starts or stops |
+| `msc` | `OK`: mass storage at the next plug |
+| `help` | the commands, then `OK` |
+
+A path is up to about 120 characters, and its names are 8.3: the FatFs of the firmware has no long names (`_USE_LFN 0`), so a longer name is refused, and a long name written by a computer shows in its short form (`SYSTEM~1`). Errors give a reason after `ERROR:`, such as `Busy`, `Cannot open file` or `Unknown command`; with FatFs, the number of the `FRESULT` in brackets.
+
+`Scripts/cli/check_usb_cli.py` runs every command on a FlySight plugged in, and checks what each one answers; `Scripts/cli/flysight_serial.py` holds the client it uses.
 
 ## Replay of a track folder
 

@@ -31,6 +31,8 @@
 #include "usbd_core.h"
 
 #include "usbd_msc.h"
+#include "usbd_cdc.h"
+#include "usbd_composite.h"
 
 /* USER CODE BEGIN Includes */
 
@@ -474,6 +476,11 @@ USBD_StatusTypeDef USBD_LL_Init(USBD_HandleTypeDef *pdev)
   HAL_PCDEx_PMAConfig((PCD_HandleTypeDef*)pdev->pData , 0x81 , PCD_SNG_BUF, 0x98);
   HAL_PCDEx_PMAConfig((PCD_HandleTypeDef*)pdev->pData , 0x01 , PCD_SNG_BUF, 0xD8);
   /* USER CODE END EndPoint_Configuration_MSC */
+
+  /* CDC Endpoints PMA Configuration */
+  HAL_PCDEx_PMAConfig((PCD_HandleTypeDef*)pdev->pData , COMPOSITE_CDC_IN_EP  , PCD_SNG_BUF, 0x118);
+  HAL_PCDEx_PMAConfig((PCD_HandleTypeDef*)pdev->pData , COMPOSITE_CDC_OUT_EP , PCD_SNG_BUF, 0x158);
+  HAL_PCDEx_PMAConfig((PCD_HandleTypeDef*)pdev->pData , COMPOSITE_CDC_CMD_EP , PCD_SNG_BUF, 0x198);
   return USBD_OK;
 }
 
@@ -764,11 +771,36 @@ void USBD_LL_Delay(uint32_t Delay)
   * @param  size: Size of allocated memory
   * @retval None
   */
+static uint8_t alloc_idx = 0U;
+
+void USBD_static_malloc_reset(void)
+{
+  alloc_idx = 0U;
+}
+
 void *USBD_static_malloc(uint32_t size)
 {
+  /*
+   * Two static buffers for the composite device.
+   * In MSC+CDC mode: MSC allocated first (buf 0), CDC second (buf 1).
+   * In CDC-only mode: CDC allocated first (buf 0).
+   * Call USBD_static_malloc_reset() before each MX_USB_Device_Init().
+   */
+  static uint32_t buf_0[(sizeof(USBD_MSC_BOT_HandleTypeDef) / 4U) + 1U];
+  static uint32_t buf_1[(sizeof(USBD_CDC_HandleTypeDef) / 4U) + 1U];
+
   UNUSED(size);
-  static uint32_t mem[(sizeof(USBD_MSC_BOT_HandleTypeDef)/4)+1];/* On 32-bit boundary */
-  return mem;
+
+  if (alloc_idx == 0U)
+  {
+    alloc_idx = 1U;
+    return buf_0;
+  }
+  else
+  {
+    alloc_idx = 0U;
+    return buf_1;
+  }
 }
 
 /**

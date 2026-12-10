@@ -23,20 +23,36 @@
 
 #include "main.h"
 #include "app_common.h"
+#include "cli.h"
 #include "resource_manager.h"
 #include "state.h"
 #include "usb_control.h"
 #include "usb_device.h"
+#include "usbd_composite.h"
 #include "usbd_core.h"
 #include "usbd_storage_if.h"
 
 extern USBD_HandleTypeDef hUsbDeviceFS;
 extern UART_HandleTypeDef huart1;
 
+static uint8_t msc_enabled = 0;
+
 void FS_USBMode_Init(void)
 {
-	/* Initialize microSD */
-	FS_ResourceManager_RequestResource(FS_RESOURCE_MICROSD);
+	msc_enabled = 0;
+
+	if (!FS_State_Get()->fast_usb_mode)
+	{
+		/* Mass storage: the host owns the microSD */
+		FS_ResourceManager_RequestResource(FS_RESOURCE_MICROSD);
+		USBD_Composite_SetMSCEnabled(1);
+		msc_enabled = 1;
+	}
+	else
+	{
+		/* fast_usb mode, CDC only: the microSD stays free for the CLI and BLE file access */
+		USBD_Composite_SetMSCEnabled(0);
+	}
 
 	/* Initialize controller */
 	FS_USBControl_Init();
@@ -48,10 +64,20 @@ void FS_USBMode_Init(void)
 
 	/* Enable USB interface */
 	MX_USB_Device_Init();
+
+	if (!msc_enabled)
+	{
+		FS_CLI_Init();
+	}
 }
 
 void FS_USBMode_DeInit(void)
 {
+	if (!msc_enabled)
+	{
+		FS_CLI_DeInit();
+	}
+
 	/*
 	 * Leave the bus first. A host command arriving during the flush below
 	 * would use the microSD from the USB interrupt while the flush is using
@@ -60,7 +86,7 @@ void FS_USBMode_DeInit(void)
 	(void)USBD_LL_Stop(&hUsbDeviceFS);
 
 	/* Flush any deferred USB mass-storage writes before shutting down. */
-	if (USBD_SyncStorage() < 0)
+	if (msc_enabled && (USBD_SyncStorage() < 0))
 	{
 		Error_Handler();
 	}
@@ -76,7 +102,7 @@ void FS_USBMode_DeInit(void)
 		Error_Handler();
 	}
 
-	if (USBD_DeInitStorage() < 0)
+	if (msc_enabled && (USBD_DeInitStorage() < 0))
 	{
 		Error_Handler();
 	}
@@ -96,8 +122,12 @@ void FS_USBMode_DeInit(void)
 	/* Release HSI48 semaphore */
 	LL_HSEM_ReleaseLock(HSEM, CFG_HW_CLK48_CONFIG_SEMID, 0);
 
-	/* De-initialize microSD */
-	FS_ResourceManager_ReleaseResource(FS_RESOURCE_MICROSD);
+	/* Release microSD if MSC was active */
+	if (msc_enabled)
+	{
+		FS_ResourceManager_ReleaseResource(FS_RESOURCE_MICROSD);
+		msc_enabled = 0;
+	}
 
 	/* Update persistent state */
 	FS_State_Update();

@@ -36,6 +36,7 @@ typedef enum
 	FS_MODE_EVENT_FORCE_UPDATE,
 	FS_MODE_EVENT_REQUEST_STATE,
 	FS_MODE_EVENT_TERMINAL_ACTION,
+	FS_MODE_EVENT_USB_TERMINAL_ACTION,
 	// The events of APP mode stay last (FS_Mode_Update)
 	FS_MODE_EVENT_APP_ENTER,
 	FS_MODE_EVENT_APP_ARM,
@@ -80,6 +81,9 @@ void FS_Mode_PushQueue(FS_Mode_Event_t event);
 FS_Mode_State_t FS_Mode_State(void);
 FS_Mode_RequestResult_t FS_Mode_RequestState(FS_Mode_State_t target_state);
 FS_Mode_RequestResult_t FS_Mode_RequestTerminalAction(FS_TerminalAction_t action);
+/* A reset or a firmware install asked over the USB CLI (fast_usb mode, CDC only). Accepted in USB
+ * mode only, where the requests of BLE are refused: the mode task leaves USB mode, then resets. */
+FS_Mode_RequestResult_t FS_Mode_RequestUsbTerminalAction(FS_TerminalAction_t action);
 
 /* A request of an application to change APP mode (FS_MODE_EVENT_APP_*). Accepted when the
  * FlySight is in the mode the request starts from; the mode task then makes the change, and

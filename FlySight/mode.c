@@ -262,6 +262,38 @@ FS_Mode_RequestResult_t FS_Mode_RequestTerminalAction(FS_TerminalAction_t action
 	return result;
 }
 
+FS_Mode_RequestResult_t FS_Mode_RequestUsbTerminalAction(FS_TerminalAction_t action)
+{
+	FS_Mode_RequestResult_t result = FS_MODE_REQUEST_ACCEPTED;
+	uint32_t primask_bit = __get_PRIMASK();
+
+	__disable_irq();
+	if ((action <= FS_TERMINAL_ACTION_NONE) || (action >= FS_TERMINAL_ACTION_COUNT))
+	{
+		result = FS_MODE_REQUEST_INVALID;
+	}
+	else if (FS_Mode_HasPendingRequest())
+	{
+		result = FS_MODE_REQUEST_BUSY;
+	}
+	else if (mode_state != FS_MODE_STATE_USB)
+	{
+		result = FS_MODE_REQUEST_NOT_ALLOWED;
+	}
+	else
+	{
+		pending_terminal_action = action;
+	}
+	__set_PRIMASK(primask_bit);
+
+	if (result == FS_MODE_REQUEST_ACCEPTED)
+	{
+		FS_Mode_PushQueue(FS_MODE_EVENT_USB_TERMINAL_ACTION);
+	}
+
+	return result;
+}
+
 static FS_Mode_State_t FS_Mode_State_Sleep(FS_Mode_Event_t event)
 {
 	FS_Mode_State_t next_mode = FS_MODE_STATE_SLEEP;
@@ -446,6 +478,13 @@ static FS_Mode_State_t FS_Mode_State_USB(FS_Mode_Event_t event)
 		APP_DBG_MSG("FS_Mode: terminal action dropped in USB (action=%u)\n",
 				(unsigned int)pending_terminal_action);
 		pending_terminal_action = FS_TERMINAL_ACTION_NONE;
+	}
+	else if ((event == FS_MODE_EVENT_USB_TERMINAL_ACTION) &&
+			 (pending_terminal_action != FS_TERMINAL_ACTION_NONE))
+	{
+		// Asked over the USB CLI: USB mode is left as the cable being unplugged leaves it, then the reset
+		FS_USBMode_DeInit();
+		FS_Mode_ExecutePendingTerminalAction();
 	}
 
 	return next_mode;
