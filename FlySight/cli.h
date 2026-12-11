@@ -36,4 +36,8 @@ uint32_t FS_CLI_RxSpace(void);
 /* Called from CDC receive callback (USB interrupt context) */
 void FS_CLI_RxCallback(const uint8_t *data, uint32_t len);
 
+/* Called from the CDC SET_CONTROL_LINE_STATE request (USB interrupt context): bit 0 is DTR, which
+ * the host drops when it closes the port */
+void FS_CLI_LineStateCallback(uint16_t line_state);
+
 #endif /* CLI_H_ */

@@ -89,6 +89,14 @@ static uint8_t  write_ok;
 /* Echo of the typed characters: on for a terminal, off for a program ('echo off') */
 static uint8_t echo_enabled;
 
+/* DTR: the host raises it when it opens the port and drops it when it closes it */
+static uint8_t host_dtr;
+
+/* The host closed the port. Set in the USB interrupt with rx_head at that moment: the bytes before
+ * it are the closed session's. */
+static volatile uint8_t port_closed;
+static volatile uint16_t port_closed_head;
+
 static void FS_CLI_ProcessTask(void);
 static void FS_CLI_Send(const char *str);
 static void FS_CLI_SendBuf(const char *buf, uint16_t len);
@@ -104,6 +112,8 @@ void FS_CLI_Init(void)
 	skip_lf = 0;
 	cli_mode = CLI_MODE_COMMAND;
 	echo_enabled = 1;
+	host_dtr = 0;
+	port_closed = 0;
 
 	UTIL_SEQ_RegTask(1 << CFG_TASK_FS_CLI_UPDATE_ID, UTIL_SEQ_RFU, FS_CLI_ProcessTask);
 
@@ -122,6 +132,20 @@ void FS_CLI_DeInit(void)
 	rx_head = 0;
 	rx_tail = 0;
 	cmd_len = 0;
+	port_closed = 0;
+}
+
+void FS_CLI_LineStateCallback(uint16_t line_state)
+{
+	uint8_t dtr = (uint8_t)(line_state & 0x01U);
+
+	if (host_dtr && !dtr)
+	{
+		port_closed_head = rx_head;
+		port_closed = 1;
+		UTIL_SEQ_SetTask(1 << CFG_TASK_FS_CLI_UPDATE_ID, CFG_SCH_PRIO_1);
+	}
+	host_dtr = dtr;
 }
 
 uint32_t FS_CLI_RxSpace(void)
@@ -200,10 +224,9 @@ static void FS_CLI_ProcessFileWrite(uint8_t ch)
 }
 
 /* 'put' and 'fw upload': the announced number of bytes, taken as they are, as many as the ring
- * holds in one piece at a time */
-static void FS_CLI_ProcessBinaryChunk(void)
+ * holds in one piece up to head */
+static void FS_CLI_ProcessBinaryChunk(uint16_t head)
 {
-	uint16_t head = rx_head;
 	uint32_t count;
 	UINT bw;
 
@@ -365,13 +388,51 @@ static void FS_CLI_ProcessCommand(uint8_t ch)
 	}
 }
 
+/* Everything the host sent before closing the port is read. A write it left open is dropped and the
+ * file keeps its old content, and a command line it left unfinished is dropped: the next session
+ * does not begin inside them. */
+static void FS_CLI_EndSession(void)
+{
+	port_closed = 0;
+
+	if (cli_mode == CLI_MODE_FILE_WRITE || cli_mode == CLI_MODE_BINARY_WRITE)
+	{
+		write_ok = 0;
+		FS_CLI_EndWrite();
+	}
+
+	cmd_len = 0;
+	skip_lf = 0;
+}
+
 static void FS_CLI_ProcessTask(void)
 {
-	while (rx_head != rx_tail)
+	for (;;)
 	{
+		/* rx_head is read before port_closed: when port_closed is still 0, every byte before head
+		 * was sent before the port closed */
+		uint16_t head = rx_head;
+
+		if (port_closed)
+		{
+			if (rx_tail == port_closed_head)
+			{
+				FS_CLI_EndSession();
+				continue;
+			}
+
+			/* The bytes after the close are the next session's */
+			head = port_closed_head;
+		}
+
+		if (head == rx_tail)
+		{
+			break;
+		}
+
 		if (cli_mode == CLI_MODE_BINARY_WRITE)
 		{
-			FS_CLI_ProcessBinaryChunk();
+			FS_CLI_ProcessBinaryChunk(head);
 			continue;
 		}
 

@@ -46,6 +46,12 @@ __attribute__((weak)) uint32_t FS_CLI_RxSpace(void)
   return CDC_DATA_FS_MAX_PACKET_SIZE;
 }
 
+/* Weak line state callback for CLI to override */
+__attribute__((weak)) void FS_CLI_LineStateCallback(uint16_t line_state)
+{
+  (void)line_state;
+}
+
 /* The OUT endpoint was left unarmed because the CLI had no room for a packet */
 static volatile uint8_t rx_paused = 0;
 
@@ -125,6 +131,8 @@ static int8_t CDC_Control_FS(uint8_t cmd, uint8_t *pbuf, uint16_t length)
       break;
 
     case CDC_SET_CONTROL_LINE_STATE:
+      /* No data stage: pbuf is the setup request, and its wValue holds DTR (bit 0) and RTS (bit 1) */
+      FS_CLI_LineStateCallback(((USBD_SetupReqTypedef *)pbuf)->wValue);
       break;
     case CDC_SEND_BREAK:
       break;

@@ -532,7 +532,9 @@ With `Fast_USB_Mode: 1` in `/flysight.txt`, the FlySight plugged in over USB sho
 
 A path is up to about 120 characters, and its names are 8.3: the FatFs of the firmware has no long names (`_USE_LFN 0`), so a longer name is refused, and a long name written by a computer shows in its short form (`SYSTEM~1`). Errors give a reason after `ERROR:`, such as `Busy`, `Cannot open file` or `Unknown command`; with FatFs, the number of the `FRESULT` in brackets.
 
-**Writes.** `put`, `fw upload`, `flysight write` and `config write` write to `/CLI_WR.TMP` first, which takes the place of the file only once the write has ended well. A write that does not end (USB unplugged) leaves the file as it was.
+**Writes.** `put`, `fw upload`, `flysight write` and `config write` write to `/CLI_WR.TMP` first, which takes the place of the file only once the write has ended well. A write that does not end (USB unplugged, or the port closed before the end) leaves the file as it was.
+
+**Closing the port** ends the session. The FlySight reads the bytes that reached it before the close, then drops a write left open and a command line left unfinished: the next program starts clean, and its commands do not end up in a file. The FlySight knows the port is closed when the computer drops DTR, as it does when a program closes the port. A program waits for the answer of a write before closing the port: macOS drops the bytes it has not sent yet when the port closes, even after a flush.
 
 `Scripts/cli/check_usb_cli.py` runs every command on a FlySight plugged in, and checks what each one answers; `Scripts/cli/flysight_serial.py` holds the client it uses.
 
