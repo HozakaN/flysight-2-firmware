@@ -83,6 +83,11 @@ void MX_USB_Device_Init(void)
   if (USBD_Init(&hUsbDeviceFS, &Composite_Desc, DEVICE_FS) != USBD_OK) {
     Error_Handler();
   }
+  /* USBD_RegisterClass calls pClass[classId], and only pClass[0] (the composite class) is set.
+     classId is still the id of the class the composite called last, CDC's after a session on
+     the serial port, and USBD_Init keeps it: the next USB start would call through a NULL class
+     and hang the FlySight. */
+  hUsbDeviceFS.classId = 0;
   if (USBD_RegisterClass(&hUsbDeviceFS, &USBD_Composite) != USBD_OK) {
     Error_Handler();
   }
