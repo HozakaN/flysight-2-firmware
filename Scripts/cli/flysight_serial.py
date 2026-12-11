@@ -22,9 +22,15 @@ ANSWER_ENDS = ("OK", "ERROR")
 
 def find_flysight_port():
     """Auto-detect the FlySight serial port: by its USB ids, then by name."""
-    for port in list_ports.comports():
+    listed = list_ports.comports()
+    for port in listed:
         if port.vid == FLYSIGHT_VID and port.pid == FLYSIGHT_PID:
             return port.device
+
+    # The USB ids are known and none is the FlySight's: it is not there (just after USB is plugged
+    # in, it is not listed yet). Taken by name, the port would be another one, an ST-Link's.
+    if any(port.vid is not None for port in listed):
+        return None
 
     # Other serial ports (an ST-Link's, for one) come before the FlySight's: by name only when
     # the USB ids are not known
@@ -297,7 +303,11 @@ class FlySightFiles:
         self.ser.reset_input_buffer()
         # Echo may be on (a terminal used the port before): the first answer is read past it
         self.ser.write(b"echo off\n")
-        self.answer()
+        try:
+            self.answer()
+        except Exception:
+            self.ser.close()  # a failed opening does not keep the port
+            raise
 
     def close(self):
         self.ser.close()
@@ -310,6 +320,12 @@ class FlySightFiles:
                 raise TimeoutError(f"{len(data)} of {n} bytes received")
             data += self.ser.read(n - len(data))
         return data
+
+    def _prompt(self):
+        """The prompt after an answer whose only line, an ERROR one, was already read."""
+        prompt = self._read_exactly(2, self.timeout)
+        if prompt != b"> ":
+            raise RuntimeError(f"expected the prompt, got {prompt!r}")
 
     def answer(self, timeout=None):
         """The lines of an answer, up to its OK or ERROR line and the prompt."""
@@ -356,7 +372,7 @@ class FlySightFiles:
             head += c
         line = head.decode(errors="replace").strip()
         if not line.startswith("SIZE "):
-            self.answer()  # the prompt
+            self._prompt()
             raise RuntimeError(line)
         data = self._read_exactly(int(line[5:]), timeout)
         tail = self.answer(timeout)
@@ -374,7 +390,7 @@ class FlySightFiles:
             head += c
         line = head.decode(errors="replace").strip()
         if line != "READY":
-            self.answer()
+            self._prompt()
             raise RuntimeError(line)
         for i in range(0, len(data), 4096):
             self.ser.write(data[i:i + 4096])
