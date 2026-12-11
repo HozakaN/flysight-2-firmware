@@ -49,6 +49,9 @@
 
 #define CLI_EOF_CHAR      0x04  /* Ctrl-D */
 
+/* A write goes to this file first, and takes the place of the file only once it is whole */
+#define CLI_WRITE_TMP     "/CLI_WR.TMP"
+
 /* CLI modes */
 typedef enum
 {
@@ -78,6 +81,7 @@ static char path_buf[CLI_PATH_MAX];
 /* File write state */
 static CLI_Mode_t cli_mode;
 static FIL write_file;
+static char write_path[CLI_CMD_MAX_LEN];  /* the path of 'put' is taken from the command line */
 static uint32_t write_total;
 static uint32_t write_expected;
 static uint8_t  write_ok;
@@ -89,7 +93,8 @@ static void FS_CLI_ProcessTask(void);
 static void FS_CLI_Send(const char *str);
 static void FS_CLI_SendBuf(const char *buf, uint16_t len);
 static void FS_CLI_Execute(const char *cmd);
-static void FS_CLI_FinishBinaryWrite(void);
+static void FS_CLI_FinishWrite(void);
+static void FS_CLI_EndWrite(void);
 
 void FS_CLI_Init(void)
 {
@@ -107,12 +112,11 @@ void FS_CLI_Init(void)
 
 void FS_CLI_DeInit(void)
 {
-	/* Close any open write file */
+	/* A write cut short by unplugging USB is dropped: the file keeps its old content */
 	if (cli_mode == CLI_MODE_FILE_WRITE || cli_mode == CLI_MODE_BINARY_WRITE)
 	{
-		f_close(&write_file);
-		FS_ResourceManager_ReleaseResource(FS_RESOURCE_FATFS);
-		cli_mode = CLI_MODE_COMMAND;
+		write_ok = 0;
+		FS_CLI_EndWrite();
 	}
 
 	rx_head = 0;
@@ -180,24 +184,7 @@ static void FS_CLI_ProcessFileWrite(uint8_t ch)
 
 	if (ch == CLI_EOF_CHAR)
 	{
-		/* End of file transfer */
-		if (f_close(&write_file) != FR_OK)
-		{
-			write_ok = 0;
-		}
-		FS_ResourceManager_ReleaseResource(FS_RESOURCE_FATFS);
-
-		if (write_ok)
-		{
-			snprintf(tx_buf, sizeof(tx_buf), "OK: Written %lu bytes\r\n", (unsigned long)write_total);
-			FS_CLI_Send(tx_buf);
-		}
-		else
-		{
-			FS_CLI_Send("ERROR: Write failed\r\n");
-		}
-
-		cli_mode = CLI_MODE_COMMAND;
+		FS_CLI_FinishWrite();
 		FS_CLI_Send("> ");
 		return;
 	}
@@ -240,19 +227,66 @@ static void FS_CLI_ProcessBinaryChunk(void)
 
 	if (write_total >= write_expected)
 	{
-		FS_CLI_FinishBinaryWrite();
+		FS_CLI_FinishWrite();
 		FS_CLI_Send("> ");
 	}
 }
 
-static void FS_CLI_FinishBinaryWrite(void)
+/* A write begins in the temporary file. The checks f_open made on the file itself come first: it
+ * is not a directory nor read-only, and its directory exists. */
+static uint8_t FS_CLI_StartWrite(const char *path)
 {
+	FILINFO fno;
+	FRESULT fr;
+
+	fr = f_stat(path, &fno);
+	if ((fr == FR_OK) ? ((fno.fattrib & (AM_DIR | AM_RDO)) != 0) : (fr != FR_NO_FILE))
+	{
+		return 0;
+	}
+
+	snprintf(write_path, sizeof(write_path), "%s", path);
+	return f_open(&write_file, CLI_WRITE_TMP, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK;
+}
+
+/* The write ends: the temporary file takes the place of the file if it is whole and written, and is
+ * removed otherwise, so a write that does not end leaves the file as it was */
+static void FS_CLI_EndWrite(void)
+{
+	FRESULT fr;
+
 	if (f_close(&write_file) != FR_OK)
 	{
 		write_ok = 0;
 	}
+
+	if (write_ok)
+	{
+		fr = f_unlink(write_path);
+		if ((fr == FR_OK) || (fr == FR_NO_FILE))
+		{
+			/* Should the rename fail, the old file is gone and the new one is left in CLI_WRITE_TMP */
+			write_ok = (f_rename(CLI_WRITE_TMP, write_path) == FR_OK);
+		}
+		else
+		{
+			write_ok = 0;
+			(void)f_unlink(CLI_WRITE_TMP);
+		}
+	}
+	else
+	{
+		(void)f_unlink(CLI_WRITE_TMP);
+	}
+
 	FS_ResourceManager_ReleaseResource(FS_RESOURCE_FATFS);
 	cli_mode = CLI_MODE_COMMAND;
+}
+
+/* The write ends, and its last line says whether the file is written */
+static void FS_CLI_FinishWrite(void)
+{
+	FS_CLI_EndWrite();
 
 	if (write_ok)
 	{
@@ -439,7 +473,7 @@ static void FS_CLI_WriteFile(const char *path)
 {
 	if (!FS_CLI_OpenFilesystem()) return;
 
-	if (f_open(&write_file, path, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK)
+	if (!FS_CLI_StartWrite(path))
 	{
 		FS_CLI_Send("ERROR: Cannot open file\r\n");
 		FS_ResourceManager_ReleaseResource(FS_RESOURCE_FATFS);
@@ -798,7 +832,7 @@ static void FS_CLI_CmdPut(uint32_t size, const char *path)
 {
 	if (!FS_CLI_OpenFilesystem()) return;
 
-	if (f_open(&write_file, path, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK)
+	if (!FS_CLI_StartWrite(path))
 	{
 		FS_ResourceManager_ReleaseResource(FS_RESOURCE_FATFS);
 		FS_CLI_Send("ERROR: Cannot open file\r\n");
@@ -812,7 +846,7 @@ static void FS_CLI_CmdPut(uint32_t size, const char *path)
 
 	if (size == 0)
 	{
-		FS_CLI_FinishBinaryWrite();
+		FS_CLI_FinishWrite();
 		return;
 	}
 
